@@ -87,8 +87,23 @@
 - Use `--legacy-peak` on `trim` or `batch` for the original sample-peak behavior, including exact boundaries and the original minimum-span check. This is useful for very short clips, low-frequency material, or steady signals with no quiet interval to estimate the noise floor.
 - 🍼 All-silent input yields a 1-frame silent buffer — downstream writers never see a 0-byte chunk
 
+### Hum and Rumble Removal
+
+`dehum input.wav --output filtered.wav` detects sustained 50 or 60 Hz mains hum
+and applies narrow notches at the fundamental and its next three harmonics.
+If the recording is too short (under half a second) or there is no clear match,
+auto mode leaves hum filtering off. Use `--hum 50` or `--hum 60` to select
+the frequency explicitly, and `--harmonics 1-8` to set the number of notches,
+including the fundamental. Harmonics at or above Nyquist are skipped.
+
+For rumble or DC offset, add `--high-pass-hz 80`. The second-order Butterworth
+high-pass is off by default; try 60–100 Hz, noting that it also attenuates
+wanted bass below the cutoff. Use `--hum off` for high-pass filtering alone.
+Neither filter changes the recording length or channel count.
+
 ### 📦 Safe Batch Processing 🏭
-`batch <input_dir> --operation normalize|trim|both --output-dir <out> --report summary.csv`
+`batch <input_dir> --operation normalize|trim|both|dehum --output-dir <out> --report summary.csv`
+- `--operation dehum` accepts the same filter options as the single-file command. Auto detection runs independently for each WAV.
 - 📁 `--recursive` preserves the input tree and skips the output directory if it is inside the input tree
 - 👀 `--dry-run` for safe previews
 - 🚧 Collision detection (input == output, duplicate targets, existing files)
@@ -164,6 +179,12 @@ clipforge-cli.exe batch "D:\Recordings" --operation normalize --target-lufs -14 
 
 # ✂️ Trim with a minimum activity threshold of -45 dBFS and 100 ms tail padding
 clipforge-cli.exe trim input.wav --threshold-dbfs -45 --tail-ms 100 --head-ms 0 --min-audio-ms 0 --output trimmed.wav
+
+# Remove 50 Hz hum and low-frequency rumble
+clipforge-cli.exe dehum input.wav --hum 50 --high-pass-hz 80 --output filtered.wav
+
+# Detect mains hum separately in every WAV
+clipforge-cli.exe batch "D:\Recordings" --operation dehum --output-dir "D:\Filtered"
 
 # 🏭 Batch a directory (preview first 👀)
 clipforge-cli.exe batch "D:\Recordings" --operation normalize --target-dbfs -1.0 --output-dir "D:\Processed" --report summary.csv --dry-run
@@ -264,7 +285,7 @@ ClipForge/
 │   ├── processing/                # 🔍 analyzer, 🎚️ normalizer, ✂️ trimmer
 │   └── services/engine_facade.hpp # 🏭 Qt-ready facade, batch, CSV, cancel
 ├── src/                           # C++ impl + dsp/asm/win64/kernels_sse2.asm
-├── apps/cli/main.cpp              # analyze | normalize | trim | batch
+├── apps/cli/main.cpp              # analyze | normalize | trim | dehum | batch
 ├── apps/qt/                       # 🖥️ Qt 6 Quick slice 1: bridge, queue model, QML, headless tests
 ├── tests/                         # wav + processing + dsp-differential + batch
 ├── benchmarks/main_bench.cpp

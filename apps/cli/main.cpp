@@ -42,14 +42,18 @@ Usage:
       [--legacy-peak] \
       --output <trimmed.wav>
 
+  clipforge-cli dehum <input.wav> --output <filtered.wav> \
+      [--hum auto|50|60|off] [--harmonics 1-8] [--high-pass-hz <float>]
+
   clipforge-cli batch <input_dir> \
-      --operation normalize|trim|both \
+      --operation normalize|trim|both|dehum \
       --output-dir <output_dir> \
       [--target-dbfs <float> | --loudness | --target-lufs <float>] \
       [--true-peak-dbtp <float>] [--max-gain-db <float>] \
       [--threshold-dbfs <float>] \
       [--tail-ms <float>] \
       [--legacy-peak] \
+      [--hum auto|50|60|off] [--harmonics 1-8] [--high-pass-hz <float>] \
       [--recursive] \
       [--report <summary.csv>] \
       [--overwrite] \
@@ -57,6 +61,9 @@ Usage:
       [--dry-run]
 
 Options:
+  --hum              Select mains frequency (default: auto). Batch dehum only.
+  --harmonics        Number of notches including the fundamental (default: 4).
+  --high-pass-hz     Butterworth cutoff, 0 to disable (default: 0). Try 80 Hz for rumble.
   --help, -h         Show this help message and exit.
   --legacy-peak      Use sample-peak trim detection instead of adaptive RMS.
   --loudness         Normalize to -16 LUFS unless --target-lufs is specified.
@@ -331,6 +338,84 @@ int cmd_trim(const std::vector<std::string_view>& args) {
     return kExitOk;
 }
 
+[[nodiscard]] bool is_dehum_option(std::string_view name) {
+    return name == "--hum" || name == "--harmonics" || name == "--high-pass-hz";
+}
+
+[[nodiscard]] bool parse_dehum_option(
+    std::string_view name,
+    std::string_view value,
+    clipforge::processing::DehumOptions& options
+) {
+    using clipforge::processing::HumFrequency;
+    if (name == "--hum") {
+        if (value == "auto")     options.hum_frequency = HumFrequency::Auto;
+        else if (value == "50")  options.hum_frequency = HumFrequency::Hz50;
+        else if (value == "60")  options.hum_frequency = HumFrequency::Hz60;
+        else if (value == "off") options.hum_frequency = HumFrequency::Off;
+        else return false;
+    } else if (name == "--harmonics") {
+        unsigned n = 0;
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), n);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || n < 1 || n > 8) {
+            return false;
+        }
+        options.harmonics = n;
+    } else {
+        const auto hz = parse_double(value);
+        if (!hz || (*hz != 0.0 && *hz < 1.0)) {
+            return false;
+        }
+        options.high_pass_hz = *hz;
+    }
+    return true;
+}
+
+int cmd_dehum(const std::vector<std::string_view>& args) {
+    if (args.empty()) {
+        std::cerr << "Error: 'dehum' requires an <input.wav> path.\n";
+        return kExitUsageError;
+    }
+
+    const std::filesystem::path input_path(args[0]);
+    std::filesystem::path output_path;
+    clipforge::processing::DehumOptions options{};
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        const auto name = args[i];
+        if (name == "--output" && i + 1 < args.size()) {
+            output_path = std::filesystem::path(args[++i]);
+        } else if (is_dehum_option(name) && i + 1 < args.size() &&
+                   parse_dehum_option(name, args[++i], options)) {
+            continue;
+        } else {
+            std::cerr << "Error: Unknown, invalid, or incomplete argument '" << name << "'.\n";
+            return kExitUsageError;
+        }
+    }
+    if (output_path.empty()) {
+        std::cerr << "Error: --output <filtered.wav> is required for dehum.\n";
+        return kExitUsageError;
+    }
+
+    const auto res = clipforge::services::EngineFacade::dehum_file(input_path, output_path, options);
+    if (!res.has_value()) {
+        std::cerr << "Error [" << clipforge::to_string(res.error().code) << "]: "
+                  << res.error().message << "\n";
+        return kExitProcessingError;
+    }
+    std::cout << "Filtered '" << input_path.string() << "' -> '" << output_path.string() << "'\n";
+    if (res->notches != 0) {
+        std::cout << "  Hum:       " << res->hum_hz << " Hz (" << res->notches << " notches)\n";
+    } else {
+        std::cout << "  Hum:       " << (options.hum_frequency == clipforge::processing::HumFrequency::Off
+                                       ? "off" : "not detected") << "\n";
+    }
+    if (res->high_pass_hz != 0.0) {
+        std::cout << "  High-pass: " << res->high_pass_hz << " Hz\n";
+    }
+    return kExitOk;
+}
+
 int cmd_batch(const std::vector<std::string_view>& args) {
     if (args.empty()) {
         std::cerr << "Error: 'batch' requires an <input_dir> path.\n";
@@ -340,9 +425,11 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     clipforge::services::BatchRequest req{};
     NormalizeFlags flags;
     req.input_dir = std::filesystem::path(args[0]);
+    bool has_dehum_options = false;
 
     for (std::size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "--operation" && i + 1 < args.size()) {
+        const auto name = args[i];
+        if (name == "--operation" && i + 1 < args.size()) {
             const auto op = args[++i];
             if (op == "normalize") {
                 req.operation = clipforge::services::BatchOperation::Normalize;
@@ -350,10 +437,18 @@ int cmd_batch(const std::vector<std::string_view>& args) {
                 req.operation = clipforge::services::BatchOperation::Trim;
             } else if (op == "both" || op == "normalize+trim") {
                 req.operation = clipforge::services::BatchOperation::NormalizeAndTrim;
+            } else if (op == "dehum") {
+                req.operation = clipforge::services::BatchOperation::Dehum;
             } else {
                 std::cerr << "Error: Invalid --operation '" << op << "'.\n";
                 return kExitUsageError;
             }
+        } else if (is_dehum_option(name)) {
+            if (i + 1 == args.size() || !parse_dehum_option(name, args[++i], req.dehum_options)) {
+                std::cerr << "Error: Invalid or incomplete argument '" << name << "'.\n";
+                return kExitUsageError;
+            }
+            has_dehum_options = true;
         } else if (args[i] == "--output-dir" && i + 1 < args.size()) {
             req.output_dir = std::filesystem::path(args[++i]);
         } else if (NormalizeFlags::recognizes(args[i])) {
@@ -394,6 +489,10 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     }
 
     if (!flags.compatible(req.normalize_options)) {
+        return kExitUsageError;
+    }
+    if (has_dehum_options && req.operation != clipforge::services::BatchOperation::Dehum) {
+        std::cerr << "Error: Filter options require --operation dehum.\n";
         return kExitUsageError;
     }
     if (req.output_dir.empty()) {
@@ -448,6 +547,7 @@ int main(int argc, char* argv[]) {
     if (subcommand == "analyze")   return cmd_analyze(sub_args);
     if (subcommand == "normalize") return cmd_normalize(sub_args);
     if (subcommand == "trim")      return cmd_trim(sub_args);
+    if (subcommand == "dehum")     return cmd_dehum(sub_args);
     if (subcommand == "batch")     return cmd_batch(sub_args);
 
     std::cerr << "Error: Unknown command '" << subcommand << "'. Run with --help for usage.\n";

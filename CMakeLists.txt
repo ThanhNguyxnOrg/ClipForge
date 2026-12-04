@@ -37,6 +37,7 @@ set(CLIPFORGE_CORE_SOURCES
     src/audio/wav_reader.cpp
     src/audio/wav_writer.cpp
     src/processing/analyzer.cpp
+    src/processing/dehum_filter.cpp
     src/processing/loudness.cpp
     src/processing/normalizer.cpp
     src/processing/silence_trimmer.cpp
