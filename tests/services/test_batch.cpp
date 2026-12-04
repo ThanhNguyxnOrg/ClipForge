@@ -360,7 +360,7 @@ void run_batch_tests() {
         std::string row;
         CF_REQUIRE(static_cast<bool>(std::getline(csv, row)));
         CF_REQUIRE(row.starts_with("input_path,"));
-        const std::string suffix = first_status ? ",first" : ",second";
+        const std::string suffix = first_status ? ",first,,,," : ",second,,,,";
         for (std::size_t i = 0; i < first_summary.records.size(); ++i) {
             CF_REQUIRE(static_cast<bool>(std::getline(csv, row)));
             CF_REQUIRE(row.ends_with(suffix));
