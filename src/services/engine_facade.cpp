@@ -199,6 +199,26 @@ Result<processing::DehumResult> EngineFacade::dehum_file(
     return dehum_result;
 }
 
+Status EngineFacade::denoise_file(
+    const std::filesystem::path& input_path,
+    const std::filesystem::path& output_path,
+    const processing::DenoiseOptions& options,
+    bool overwrite_existing
+) {
+    auto buffer = audio::WavReader::read_file(input_path);
+    if (!buffer) {
+        return std::unexpected(buffer.error());
+    }
+    auto status = processing::SpectralDenoiser::apply_in_place(*buffer, options);
+    if (!status) {
+        return status;
+    }
+    audio::WavWriteOptions write_options{};
+    write_options.overwrite_existing = overwrite_existing;
+    write_options.source_path_guard = input_path;
+    return audio::WavWriter::write_file(output_path, *buffer, write_options);
+}
+
 Result<std::vector<std::filesystem::path>> EngineFacade::discover_wav_files(
     const std::filesystem::path& input_dir,
     bool recursive,
@@ -422,6 +442,17 @@ Result<BatchSummary> EngineFacade::run_batch(
             if (!dehum_result.has_value()) {
                 record.succeeded = false;
                 record.status_message = std::string(to_string(dehum_result.error().code)) + ": " + dehum_result.error().message;
+                ++summary.failed_count;
+                summary.records.push_back(std::move(record));
+                continue;
+            }
+        }
+
+        if (request.operation == BatchOperation::Denoise) {
+            const auto status = processing::SpectralDenoiser::apply_in_place(working_buf, request.denoise_options);
+            if (!status) {
+                record.succeeded = false;
+                record.status_message = std::string(to_string(status.error().code)) + ": " + status.error().message;
                 ++summary.failed_count;
                 summary.records.push_back(std::move(record));
                 continue;

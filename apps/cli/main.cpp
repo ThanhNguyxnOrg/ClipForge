@@ -45,8 +45,10 @@ Usage:
   clipforge-cli dehum <input.wav> --output <filtered.wav> \
       [--hum auto|50|60|off] [--harmonics 1-8] [--high-pass-hz <float>]
 
+  clipforge-cli denoise <input.wav> --output <cleaned.wav> [--strength <0-1>]
+
   clipforge-cli batch <input_dir> \
-      --operation normalize|trim|both|dehum \
+      --operation normalize|trim|both|dehum|denoise \
       --output-dir <output_dir> \
       [--target-dbfs <float> | --loudness | --target-lufs <float>] \
       [--true-peak-dbtp <float>] [--max-gain-db <float>] \
@@ -54,6 +56,7 @@ Usage:
       [--tail-ms <float>] \
       [--legacy-peak] \
       [--hum auto|50|60|off] [--harmonics 1-8] [--high-pass-hz <float>] \
+      [--strength <0-1>] \
       [--recursive] \
       [--report <summary.csv>] \
       [--overwrite] \
@@ -64,6 +67,8 @@ Options:
   --hum              Select mains frequency (default: auto). Batch dehum only.
   --harmonics        Number of notches including the fundamental (default: 4).
   --high-pass-hz     Butterworth cutoff, 0 to disable (default: 0). Try 80 Hz for rumble.
+  --strength         Denoise strength: 0 bypasses, 1 is strongest (default).
+                     In batch mode, requires --operation denoise.
   --help, -h         Show this help message and exit.
   --legacy-peak      Use sample-peak trim detection instead of adaptive RMS.
   --loudness         Normalize to -16 LUFS unless --target-lufs is specified.
@@ -416,6 +421,51 @@ int cmd_dehum(const std::vector<std::string_view>& args) {
     return kExitOk;
 }
 
+[[nodiscard]] bool parse_denoise_strength(std::string_view value, clipforge::processing::DenoiseOptions& options) {
+    const auto strength = parse_double(value);
+    if (!strength || *strength < 0.0 || *strength > 1.0) {
+        std::cerr << "Error: --strength must be between 0 and 1.\n";
+        return false;
+    }
+    options.strength = *strength;
+    return true;
+}
+
+int cmd_denoise(const std::vector<std::string_view>& args) {
+    if (args.empty()) {
+        std::cerr << "Error: 'denoise' requires an <input.wav> path.\n";
+        return kExitUsageError;
+    }
+
+    const std::filesystem::path input_path(args[0]);
+    std::filesystem::path output_path;
+    clipforge::processing::DenoiseOptions options{};
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == "--output" && i + 1 < args.size()) {
+            output_path = std::filesystem::path(args[++i]);
+        } else if (args[i] == "--strength" && i + 1 < args.size()) {
+            if (!parse_denoise_strength(args[++i], options)) return kExitUsageError;
+        } else {
+            std::cerr << "Error: Unknown or incomplete argument '" << args[i] << "'.\n";
+            return kExitUsageError;
+        }
+    }
+    if (output_path.empty()) {
+        std::cerr << "Error: --output <cleaned.wav> is required for denoise.\n";
+        return kExitUsageError;
+    }
+
+    const auto status = clipforge::services::EngineFacade::denoise_file(input_path, output_path, options);
+    if (!status) {
+        std::cerr << "Error [" << clipforge::to_string(status.error().code) << "]: "
+                  << status.error().message << "\n";
+        return kExitProcessingError;
+    }
+    std::cout << "Denoised '" << input_path.string() << "' -> '" << output_path.string() << "'\n"
+              << "  Strength: " << options.strength << "\n";
+    return kExitOk;
+}
+
 int cmd_batch(const std::vector<std::string_view>& args) {
     if (args.empty()) {
         std::cerr << "Error: 'batch' requires an <input_dir> path.\n";
@@ -426,6 +476,7 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     NormalizeFlags flags;
     req.input_dir = std::filesystem::path(args[0]);
     bool has_dehum_options = false;
+    bool has_strength = false;
 
     for (std::size_t i = 1; i < args.size(); ++i) {
         const auto name = args[i];
@@ -439,6 +490,8 @@ int cmd_batch(const std::vector<std::string_view>& args) {
                 req.operation = clipforge::services::BatchOperation::NormalizeAndTrim;
             } else if (op == "dehum") {
                 req.operation = clipforge::services::BatchOperation::Dehum;
+            } else if (op == "denoise") {
+                req.operation = clipforge::services::BatchOperation::Denoise;
             } else {
                 std::cerr << "Error: Invalid --operation '" << op << "'.\n";
                 return kExitUsageError;
@@ -449,6 +502,9 @@ int cmd_batch(const std::vector<std::string_view>& args) {
                 return kExitUsageError;
             }
             has_dehum_options = true;
+        } else if (args[i] == "--strength" && i + 1 < args.size()) {
+            if (!parse_denoise_strength(args[++i], req.denoise_options)) return kExitUsageError;
+            has_strength = true;
         } else if (args[i] == "--output-dir" && i + 1 < args.size()) {
             req.output_dir = std::filesystem::path(args[++i]);
         } else if (NormalizeFlags::recognizes(args[i])) {
@@ -493,6 +549,10 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     }
     if (has_dehum_options && req.operation != clipforge::services::BatchOperation::Dehum) {
         std::cerr << "Error: Filter options require --operation dehum.\n";
+        return kExitUsageError;
+    }
+    if (has_strength && req.operation != clipforge::services::BatchOperation::Denoise) {
+        std::cerr << "Error: --strength requires --operation denoise.\n";
         return kExitUsageError;
     }
     if (req.output_dir.empty()) {
@@ -548,6 +608,7 @@ int main(int argc, char* argv[]) {
     if (subcommand == "normalize") return cmd_normalize(sub_args);
     if (subcommand == "trim")      return cmd_trim(sub_args);
     if (subcommand == "dehum")     return cmd_dehum(sub_args);
+    if (subcommand == "denoise")   return cmd_denoise(sub_args);
     if (subcommand == "batch")     return cmd_batch(sub_args);
 
     std::cerr << "Error: Unknown command '" << subcommand << "'. Run with --help for usage.\n";
