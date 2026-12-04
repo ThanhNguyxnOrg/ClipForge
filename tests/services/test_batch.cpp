@@ -371,6 +371,33 @@ void run_batch_tests() {
         }
         std::filesystem::remove_all(base, ec);
     }
+
+    // Batch trims isolated clicks before applying normalization.
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_both";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(base / "in", ec);
+        std::vector<float> samples(400, 0.0f);
+        samples[10] = samples[390] = 0.95f;
+        for (std::size_t f = 150; f < 250; ++f) {
+            samples[f] = f % 2 == 0 ? 0.25f : -0.25f;
+        }
+        CF_REQUIRE(audio::WavWriter::write_file(base / "in" / "a.wav", {mono_fmt(), samples}).has_value());
+
+        auto req = make_request(base / "in", base / "out");
+        req.operation = BatchOperation::NormalizeAndTrim;
+        req.trim_options.tail_pad_ms = 0.0;
+        auto res = EngineFacade::run_batch(req);
+        CF_REQUIRE(res.has_value());
+        CF_REQUIRE(res->succeeded_count == 1);
+        CF_REQUIRE_NEAR(res->records[0].input_peak_linear, 0.95f, 1e-6);
+        CF_REQUIRE_NEAR(res->records[0].output_peak_linear, 0.8912509f, 1e-6);
+        CF_REQUIRE(res->records[0].output_duration_sec >= 0.10);
+        CF_REQUIRE(res->records[0].output_duration_sec <= 0.12);
+
+        std::filesystem::remove_all(base, ec);
+    }
 }
 
 } // namespace clipforge::tests

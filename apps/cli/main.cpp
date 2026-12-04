@@ -38,6 +38,7 @@ Usage:
       [--tail-ms <float>] \
       [--head-ms <float>] \
       [--min-audio-ms <float>] \
+      [--legacy-peak] \
       --output <trimmed.wav>
 
   clipforge-cli batch <input_dir> \
@@ -46,6 +47,7 @@ Usage:
       [--target-dbfs <float>] \
       [--threshold-dbfs <float>] \
       [--tail-ms <float>] \
+      [--legacy-peak] \
       [--recursive] \
       [--report <summary.csv>] \
       [--overwrite] \
@@ -54,6 +56,7 @@ Usage:
 
 Options:
   --help, -h         Show this help message and exit.
+  --legacy-peak      Use sample-peak trim detection instead of adaptive RMS.
 )";
 }
 
@@ -229,6 +232,8 @@ int cmd_trim(const std::vector<std::string_view>& args) {
                 return kExitUsageError;
             }
             opts.min_non_silent_ms = *v;
+        } else if (args[i] == "--legacy-peak") {
+            opts.legacy_peak = true;
         } else if (args[i] == "--output" && i + 1 < args.size()) {
             output_path = std::filesystem::path(args[++i]);
         } else {
@@ -293,6 +298,8 @@ int cmd_batch(const std::vector<std::string_view>& args) {
             auto v = parse_double(args[++i]);
             if (!v) return kExitUsageError;
             req.trim_options.tail_pad_ms = *v;
+        } else if (args[i] == "--legacy-peak") {
+            req.trim_options.legacy_peak = true;
         } else if (args[i] == "--report" && i + 1 < args.size()) {
             const auto report_arg = args[++i];
             if (report_arg.empty()) {

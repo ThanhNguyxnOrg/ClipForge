@@ -1,9 +1,12 @@
 #include "../test_harness.hpp"
 #include "clipforge/services/engine_facade.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <numbers>
+#include <random>
 #include <vector>
 
 namespace clipforge::tests {
@@ -49,6 +52,7 @@ void run_processing_tests() {
         AudioBuffer buf(stereo_fmt, samples);
 
         SilenceTrimOptions opts_no_pad{-40.0f, 0.0, 0.0, 0.0};
+        opts_no_pad.legacy_peak = true;
         auto trimmed_no_pad = SilenceTrimmer::trim(buf, opts_no_pad);
         CF_REQUIRE(trimmed_no_pad.has_value());
         CF_REQUIRE(trimmed_no_pad->trimmed_frames == 4);
@@ -56,6 +60,7 @@ void run_processing_tests() {
         CF_REQUIRE(trimmed_no_pad->removed_trailing_frames == 4);
 
         SilenceTrimOptions opts_tail{-40.0f, 0.0, 2.0, 0.0};
+        opts_tail.legacy_peak = true;
         auto trimmed_tail = SilenceTrimmer::trim(buf, opts_tail);
         CF_REQUIRE(trimmed_tail.has_value());
         CF_REQUIRE(trimmed_tail->trimmed_frames == 6);
@@ -101,11 +106,13 @@ void run_processing_tests() {
         AudioBuffer buf(stereo_fmt, samples);
 
         SilenceTrimOptions strict{-40.0f, 0.0, 0.0, 5.0}; // 5 ms at 1000 Hz
+        strict.legacy_peak = true;
         auto res = SilenceTrimmer::trim(buf, strict);
         CF_REQUIRE(res.has_value());
         CF_REQUIRE(res->all_silent);
 
         SilenceTrimOptions lax{-40.0f, 0.0, 0.0, 1.0}; // 1 ms: the blip survives
+        lax.legacy_peak = true;
         auto kept = SilenceTrimmer::trim(buf, lax);
         CF_REQUIRE(kept.has_value());
         CF_REQUIRE(!kept->all_silent);
@@ -121,6 +128,7 @@ void run_processing_tests() {
         AudioBuffer buf(stereo_fmt, samples);
 
         SilenceTrimOptions opts{-40.0f, 2.0, 0.0, 0.0}; // 2 ms head pad
+        opts.legacy_peak = true;
         auto res = SilenceTrimmer::trim(buf, opts);
         CF_REQUIRE(res.has_value());
         CF_REQUIRE(res->trimmed_frames == 4);
@@ -197,6 +205,83 @@ void run_processing_tests() {
         auto analyze_res = Analyzer::analyze(nan_buf, {});
         CF_REQUIRE(!analyze_res.has_value());
         CF_REQUIRE(analyze_res.error().code == ErrorCode::InvalidSampleValue);
+    }
+
+    // 12. Sustained activity survives white noise, either mains hum frequency, and isolated clicks.
+    {
+        auto format = stereo_fmt;
+        format.sample_rate = 16000;
+        format.byte_rate = format.sample_rate * format.block_align;
+        constexpr std::size_t window = 160;
+        constexpr std::size_t speech_start = 40 * window;
+        constexpr std::size_t speech_end = 80 * window;
+        constexpr std::size_t frames = 120 * window;
+        const SilenceTrimOptions opts{-45.0f, 20.0, 30.0, 0.0};
+
+        for (double hum_hz : {0.0, 50.0, 60.0}) {
+            std::mt19937 rng(42);
+            std::uniform_real_distribution<float> noise(-0.05f, 0.05f);
+            std::vector<float> samples(2 * frames);
+            for (std::size_t f = 0; f < frames; ++f) {
+                const double t = static_cast<double>(f) / format.sample_rate;
+                const float background = hum_hz == 0.0 ? noise(rng)
+                    : static_cast<float>(0.06 * std::sin(2.0 * std::numbers::pi * hum_hz * t));
+                samples[2 * f] = 0.12f + background;
+                samples[2 * f + 1] = -0.08f - background;
+            }
+            samples[2 * 10 * window] += 0.8f;
+            samples[2 * 110 * window + 1] -= 0.8f;
+
+            const auto noise_only = SilenceTrimmer::trim(AudioBuffer(format, samples), opts);
+            CF_REQUIRE(noise_only.has_value());
+            CF_REQUIRE(noise_only->all_silent);
+            CF_REQUIRE(noise_only->buffer.sample_count() == 2);
+            CF_REQUIRE(noise_only->buffer.samples()[0] == 0.0f);
+            CF_REQUIRE(noise_only->buffer.samples()[1] == 0.0f);
+
+            for (std::size_t f = speech_start; f < speech_end; ++f) {
+                const double phase = 2.0 * std::numbers::pi * (f - speech_start) / format.sample_rate;
+                samples[2 * f + 1] += static_cast<float>(
+                    0.26 * std::sin(230.0 * phase) + 0.10 * std::sin(690.0 * phase));
+            }
+            AudioBuffer buf(format, samples);
+            const auto res = SilenceTrimmer::trim(buf, opts);
+            CF_REQUIRE(res.has_value());
+            CF_REQUIRE(!res->all_silent);
+            const std::size_t retained_start = res->removed_leading_frames;
+            const std::size_t retained_end = frames - res->removed_trailing_frames;
+            CF_REQUIRE(retained_start >= speech_start - 3 * window);
+            CF_REQUIRE(retained_start <= speech_start - 2 * window);
+            CF_REQUIRE(retained_end >= speech_end + 3 * window);
+            CF_REQUIRE(retained_end <= speech_end + 4 * window);
+            CF_REQUIRE(res->trimmed_frames == retained_end - retained_start);
+            CF_REQUIRE(std::ranges::equal(buf.samples(), samples));
+            CF_REQUIRE(std::ranges::equal(res->buffer.samples(), buf.samples().subspan(
+                2 * retained_start, 2 * res->trimmed_frames)));
+
+            auto strict = opts;
+            strict.min_non_silent_ms = 500.0;
+            const auto short_activity = SilenceTrimmer::trim(buf, strict);
+            CF_REQUIRE(short_activity.has_value());
+            CF_REQUIRE(short_activity->all_silent);
+        }
+    }
+
+    // 13. Intermittent hum does not open the detector even with a quiet noise floor.
+    {
+        auto format = stereo_fmt;
+        format.sample_rate = 8000;
+        format.byte_rate = format.sample_rate * format.block_align;
+        for (double hum_hz : {50.0, 60.0}) {
+            std::vector<float> samples(2 * format.sample_rate, 0.0f);
+            for (std::size_t f = 0; f < format.sample_rate / 2; ++f) {
+                const double phase = 2.0 * std::numbers::pi * f / format.sample_rate;
+                samples[2 * f] = samples[2 * f + 1] = static_cast<float>(0.019 * std::sin(hum_hz * phase));
+            }
+            const auto res = SilenceTrimmer::trim(AudioBuffer(format, std::move(samples)));
+            CF_REQUIRE(res.has_value());
+            CF_REQUIRE(res->all_silent);
+        }
     }
 }
 

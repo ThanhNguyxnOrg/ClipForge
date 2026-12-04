@@ -40,7 +40,7 @@ Pure DSP use-cases over `AudioBuffer` — no filesystem, no UI:
 |---|---|
 | `Analyzer` | Peak/RMS (linear + dBFS), clipped count, per-frame silence map |
 | `Normalizer` | Peak-to-target gain with ceiling clamp + silent-input guard |
-| `SilenceTrimmer` | Leading/trailing trim with dBFS threshold, head/tail padding, min-speech guard |
+| `SilenceTrimmer` | Leading/trailing trim with a filtered RMS detector, adaptive threshold, minimum activity duration, and head/tail padding |
 
 ### 2.4 `clipforge::services` 🏭 (`include/clipforge/services/`, `src/services/`)
 Qt-ready orchestration for single files and directory batches:

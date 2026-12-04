@@ -12,6 +12,7 @@ struct SilenceTrimOptions {
     double head_pad_ms = 0.0;
     double tail_pad_ms = 100.0;
     double min_non_silent_ms = 0.0;
+    bool legacy_peak = false;
 };
 
 struct SilenceTrimResult {
@@ -25,7 +26,7 @@ struct SilenceTrimResult {
 
 class SilenceTrimmer {
 public:
-    // Evaluates multi-channel activity at the frame level and trims leading/trailing silence.
+    // Trims leading and trailing silence without filtering the retained samples.
     [[nodiscard]] static Result<SilenceTrimResult> trim(
         const audio::AudioBuffer& input,
         const SilenceTrimOptions& options = {}
