@@ -48,6 +48,7 @@ Usage:
       [--tail-ms <float>] \
       [--recursive] \
       [--report <summary.csv>] \
+      [--overwrite] \
       [--backend auto|cpp|asm] \
       [--dry-run]
 
@@ -293,7 +294,14 @@ int cmd_batch(const std::vector<std::string_view>& args) {
             if (!v) return kExitUsageError;
             req.trim_options.tail_pad_ms = *v;
         } else if (args[i] == "--report" && i + 1 < args.size()) {
-            req.csv_report_path = std::filesystem::path(args[++i]);
+            const auto report_arg = args[++i];
+            if (report_arg.empty()) {
+                std::cerr << "Error: --report requires a non-empty file path.\n";
+                return kExitUsageError;
+            }
+            req.csv_report_path = std::filesystem::path(report_arg);
+        } else if (args[i] == "--overwrite") {
+            req.overwrite_existing = true;
         } else if (args[i] == "--backend" && i + 1 < args.size()) {
             auto b = parse_backend(args[++i]);
             if (!b) return kExitUsageError;

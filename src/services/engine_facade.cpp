@@ -2,7 +2,9 @@
 #include "clipforge/audio/wav_reader.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <set>
@@ -41,6 +43,59 @@ namespace {
     }
     out += '"';
     return out;
+}
+
+[[nodiscard]] bool paths_refer_to_same_target(
+    const std::filesystem::path& a,
+    const std::filesystem::path& b
+) noexcept {
+    std::error_code ec1;
+    std::error_code ec2;
+    if (std::filesystem::exists(a, ec1) && !ec1 &&
+        std::filesystem::exists(b, ec2) && !ec2) {
+        std::error_code eq_ec;
+        if (std::filesystem::equivalent(a, b, eq_ec) && !eq_ec) {
+            return true;
+        }
+    }
+    ec1.clear();
+    ec2.clear();
+    const auto norm_a = std::filesystem::weakly_canonical(a, ec1);
+    const auto norm_b = std::filesystem::weakly_canonical(b, ec2);
+    if (!ec1 && !ec2) {
+        return norm_a == norm_b;
+    }
+    return a.lexically_normal() == b.lexically_normal();
+}
+
+[[nodiscard]] bool path_exists_or_is_symlink(
+    const std::filesystem::path& p,
+    std::error_code& ec
+) noexcept {
+    ec.clear();
+    const auto st = std::filesystem::symlink_status(p, ec);
+    if (ec) {
+        if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) {
+            ec.clear();
+            return false;
+        }
+        return false;
+    }
+    return st.type() != std::filesystem::file_type::not_found;
+}
+
+[[nodiscard]] std::filesystem::path planned_output_path(
+    const std::filesystem::path& in_file,
+    const BatchRequest& request
+) {
+    std::error_code ec;
+    std::filesystem::path rel_path =
+        request.recursive ? std::filesystem::relative(in_file, request.input_dir, ec)
+                          : in_file.filename();
+    if (ec || rel_path.empty()) {
+        rel_path = in_file.filename();
+    }
+    return request.output_dir / rel_path;
 }
 
 } // namespace
@@ -183,6 +238,59 @@ Result<BatchSummary> EngineFacade::run_batch(
     }
     const auto& wav_files = *inputs;
     std::error_code ec;
+
+    std::vector<std::filesystem::path> output_paths;
+    output_paths.reserve(wav_files.size());
+    for (const auto& in_file : wav_files) {
+        output_paths.push_back(planned_output_path(in_file, request));
+    }
+
+    if (request.csv_report_path.has_value()) {
+        const auto& report_path = *request.csv_report_path;
+        if (report_path.empty()) {
+            return make_error(ErrorCode::InvalidParameter, "CSV report path cannot be empty.");
+        }
+
+        for (std::size_t idx = 0; idx < wav_files.size(); ++idx) {
+            if (paths_refer_to_same_target(report_path, wav_files[idx])) {
+                return make_error(
+                    ErrorCode::PathCollision,
+                    "Refusing to write CSV report over input audio file: " + report_path.string()
+                );
+            }
+            if (paths_refer_to_same_target(report_path, output_paths[idx])) {
+                return make_error(
+                    ErrorCode::PathCollision,
+                    "Refusing to write CSV report over planned batch output file: " + report_path.string()
+                );
+            }
+        }
+
+        if (std::filesystem::is_directory(report_path, ec) && !ec) {
+            return make_error(
+                ErrorCode::IoError,
+                "CSV report path refers to an existing directory: " + report_path.string()
+            );
+        }
+        ec.clear();
+
+        if (!request.overwrite_existing) {
+            const bool exists = path_exists_or_is_symlink(report_path, ec);
+            if (ec) {
+                return make_error(
+                    ErrorCode::IoError,
+                    "Cannot inspect CSV report path '" + report_path.string() + "': " + ec.message()
+                );
+            }
+            if (exists) {
+                return make_error(
+                    ErrorCode::TargetExists,
+                    "CSV report path already exists (overwrite disabled): " + report_path.string()
+                );
+            }
+        }
+    }
+
     BatchSummary summary{};
     summary.total_discovered = wav_files.size();
     std::set<std::filesystem::path> planned_outputs;
@@ -197,14 +305,7 @@ Result<BatchSummary> EngineFacade::run_batch(
             on_progress(idx, wav_files.size(), in_file.string());
         }
 
-        std::filesystem::path rel_path =
-            request.recursive ? std::filesystem::relative(in_file, request.input_dir, ec)
-                              : in_file.filename();
-        if (ec || rel_path.empty()) {
-            rel_path = in_file.filename();
-        }
-
-        const std::filesystem::path out_file = request.output_dir / rel_path;
+        const auto& out_file = output_paths[idx];
         const auto norm_out = std::filesystem::weakly_canonical(out_file, ec);
         const auto norm_in = std::filesystem::weakly_canonical(in_file, ec);
 
@@ -322,7 +423,7 @@ Result<BatchSummary> EngineFacade::run_batch(
     }
 
     if (request.csv_report_path.has_value()) {
-        auto csv_status = write_batch_csv(*request.csv_report_path, summary);
+        auto csv_status = write_batch_csv(*request.csv_report_path, summary, request.overwrite_existing);
         if (!csv_status.has_value()) {
             return std::unexpected(csv_status.error());
         }
@@ -333,40 +434,159 @@ Result<BatchSummary> EngineFacade::run_batch(
 
 Status EngineFacade::write_batch_csv(
     const std::filesystem::path& csv_path,
-    const BatchSummary& summary
+    const BatchSummary& summary,
+    bool overwrite_existing
 ) {
+    if (csv_path.empty()) {
+        return make_error(ErrorCode::InvalidParameter, "CSV report path cannot be empty.");
+    }
+
     std::error_code ec;
+    if (std::filesystem::is_directory(csv_path, ec) && !ec) {
+        return make_error(
+            ErrorCode::IoError,
+            "CSV report path refers to an existing directory: " + csv_path.string()
+        );
+    }
+    ec.clear();
+
+    if (!overwrite_existing) {
+        const bool exists = path_exists_or_is_symlink(csv_path, ec);
+        if (ec) {
+            return make_error(
+                ErrorCode::IoError,
+                "Cannot inspect CSV report path '" + csv_path.string() + "': " + ec.message()
+            );
+        }
+        if (exists) {
+            return make_error(
+                ErrorCode::TargetExists,
+                "CSV report path already exists (overwrite disabled): " + csv_path.string()
+            );
+        }
+    }
+
     const auto parent = csv_path.parent_path();
     if (!parent.empty() && !std::filesystem::exists(parent, ec)) {
-        std::filesystem::create_directories(parent, ec);
+        if (!std::filesystem::create_directories(parent, ec) && ec) {
+            return make_error(
+                ErrorCode::IoError,
+                "Failed to create CSV report directory '" + parent.string() + "': " + ec.message()
+            );
+        }
+    }
+    ec.clear();
+
+    static std::atomic<std::uint64_t> temp_counter{0};
+    auto make_temp_path = [&csv_path]() {
+        const auto seq = temp_counter.fetch_add(1, std::memory_order_relaxed);
+        std::filesystem::path candidate = csv_path;
+        candidate += ".clipforge." + std::to_string(seq) + ".tmp";
+        return candidate;
+    };
+
+    std::filesystem::path temp_path = make_temp_path();
+    while (path_exists_or_is_symlink(temp_path, ec)) {
+        temp_path = make_temp_path();
+    }
+    ec.clear();
+
+    {
+        std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            return make_error(
+                ErrorCode::IoError,
+                "Failed to open temporary CSV report file: " + temp_path.string()
+            );
+        }
+
+        out << "input_path,output_path,succeeded,dry_run,input_duration_sec,output_duration_sec,"
+               "input_peak_linear,output_peak_linear,status_message\n";
+        out << std::fixed << std::setprecision(6);
+
+        for (const auto& rec : summary.records) {
+            out << escape_csv(rec.input_path.string()) << ','
+                << escape_csv(rec.output_path.string()) << ','
+                << (rec.succeeded ? "true" : "false") << ','
+                << (rec.dry_run ? "true" : "false") << ','
+                << rec.input_duration_sec << ','
+                << rec.output_duration_sec << ','
+                << rec.input_peak_linear << ','
+                << rec.output_peak_linear << ','
+                << escape_csv(rec.status_message) << '\n';
+        }
+
+        out.flush();
+        if (!out) {
+            out.close();
+            std::error_code rm_ec;
+            std::filesystem::remove(temp_path, rm_ec);
+            return make_error(
+                ErrorCode::IoError,
+                "Failed to flush CSV report to disk: " + temp_path.string()
+            );
+        }
     }
 
-    std::ofstream out(csv_path, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        return make_error(ErrorCode::IoError, "Failed to open CSV report path: " + csv_path.string());
+    if (overwrite_existing) {
+        // Rename over the destination directly so a failed replacement leaves it intact.
+        std::filesystem::rename(temp_path, csv_path, ec);
+        if (ec) {
+            std::error_code rm_ec;
+            std::filesystem::remove(temp_path, rm_ec);
+            return make_error(
+                ErrorCode::IoError,
+                "Failed to finalize CSV report '" + csv_path.string() + "': " + ec.message()
+            );
+        }
+        return {};
     }
 
-    out << "input_path,output_path,succeeded,dry_run,input_duration_sec,output_duration_sec,"
-           "input_peak_linear,output_peak_linear,status_message\n";
-    out << std::fixed << std::setprecision(6);
-
-    for (const auto& rec : summary.records) {
-        out << escape_csv(rec.input_path.string()) << ','
-            << escape_csv(rec.output_path.string()) << ','
-            << (rec.succeeded ? "true" : "false") << ','
-            << (rec.dry_run ? "true" : "false") << ','
-            << rec.input_duration_sec << ','
-            << rec.output_duration_sec << ','
-            << rec.input_peak_linear << ','
-            << rec.output_peak_linear << ','
-            << escape_csv(rec.status_message) << '\n';
+    // Atomically create the destination without clobbering an existing file.
+    std::filesystem::create_hard_link(temp_path, csv_path, ec);
+    if (!ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(temp_path, rm_ec);
+        return {};
+    }
+    if (ec == std::errc::file_exists) {
+        std::error_code rm_ec;
+        std::filesystem::remove(temp_path, rm_ec);
+        return make_error(
+            ErrorCode::TargetExists,
+            "CSV report path already exists (overwrite disabled): " + csv_path.string()
+        );
     }
 
-    out.flush();
-    if (!out) {
-        return make_error(ErrorCode::IoError, "Failed to flush CSV report to disk: " + csv_path.string());
+    // Fallback for filesystems that do not support hard links.
+    if (ec == std::errc::operation_not_supported ||
+        ec == std::errc::function_not_supported ||
+        ec == std::errc::not_supported ||
+        ec == std::errc::cross_device_link ||
+        ec == std::errc::operation_not_permitted ||
+        ec == std::errc::permission_denied) {
+        std::error_code exists_ec;
+        if (path_exists_or_is_symlink(csv_path, exists_ec)) {
+            std::error_code rm_ec;
+            std::filesystem::remove(temp_path, rm_ec);
+            return make_error(
+                ErrorCode::TargetExists,
+                "CSV report path already exists (overwrite disabled): " + csv_path.string()
+            );
+        }
+        ec.clear();
+        std::filesystem::rename(temp_path, csv_path, ec);
+        if (!ec) {
+            return {};
+        }
     }
-    return {};
+
+    std::error_code rm_ec;
+    std::filesystem::remove(temp_path, rm_ec);
+    return make_error(
+        ErrorCode::IoError,
+        "Failed to finalize CSV report '" + csv_path.string() + "': " + ec.message()
+    );
 }
 
 } // namespace clipforge::services

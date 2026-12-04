@@ -109,7 +109,8 @@ public:
 
     [[nodiscard]] static Status write_batch_csv(
         const std::filesystem::path& csv_path,
-        const BatchSummary& summary
+        const BatchSummary& summary,
+        bool overwrite_existing = false
     );
 };
 

@@ -1,8 +1,11 @@
 #include "../test_harness.hpp"
+#include "clipforge/audio/wav_reader.hpp"
 #include "clipforge/services/engine_facade.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 #include <vector>
 
 namespace clipforge::tests {
@@ -201,6 +204,118 @@ void run_batch_tests() {
             CF_REQUIRE(std::filesystem::exists(base / "out" / "out-takes" / "a.wav"));
         }
         CF_REQUIRE(!std::filesystem::exists(base / "out" / "out"));
+
+        std::filesystem::remove_all(base, ec);
+    }
+
+    // 9. Report path colliding with an input WAV is rejected before processing (even in dry-run and with overwrite)
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_report_input_collision";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(base / "in", ec);
+        const auto input_wav = base / "in" / "a.wav";
+        write_test_wav(input_wav, 0.25f);
+
+        auto req = make_request(base / "in", base / "out");
+        req.dry_run = true;
+        req.overwrite_existing = true;
+        req.csv_report_path = base / "in" / "." / "a.wav";
+        auto res = EngineFacade::run_batch(req);
+        CF_REQUIRE(!res.has_value());
+        CF_REQUIRE(res.error().code == ErrorCode::PathCollision);
+
+        const auto decoded = clipforge::audio::WavReader::read_file(input_wav);
+        CF_REQUIRE(decoded.has_value());
+        CF_REQUIRE(decoded->sample_count() == 100);
+        CF_REQUIRE_NEAR(decoded->samples()[0], 0.25f, 1.0e-6);
+
+        // Non-dry-run must also abort before writing any outputs.
+        req.dry_run = false;
+        auto res_real = EngineFacade::run_batch(req);
+        CF_REQUIRE(!res_real.has_value());
+        CF_REQUIRE(res_real.error().code == ErrorCode::PathCollision);
+        CF_REQUIRE(!std::filesystem::exists(base / "out" / "a.wav", ec));
+
+        std::filesystem::remove_all(base, ec);
+    }
+
+    // 10. Report path colliding with a planned output WAV is rejected before processing
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_report_output_collision";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(base / "in", ec);
+        write_test_wav(base / "in" / "a.wav", 0.25f);
+
+        auto req = make_request(base / "in", base / "out");
+        req.overwrite_existing = true;
+        req.csv_report_path = base / "out" / "." / "a.wav";
+        auto res = EngineFacade::run_batch(req);
+        CF_REQUIRE(!res.has_value());
+        CF_REQUIRE(res.error().code == ErrorCode::PathCollision);
+        CF_REQUIRE(!std::filesystem::exists(base / "out" / "a.wav", ec));
+
+        std::filesystem::remove_all(base, ec);
+    }
+
+    // 11. Report overwrite policy: refuse existing report by default, atomically replace when enabled
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_report_overwrite";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(base / "in", ec);
+        write_test_wav(base / "in" / "a.wav", 0.25f);
+
+        const auto report_path = base / "report.csv";
+        {
+            std::ofstream seed(report_path, std::ios::binary | std::ios::trunc);
+            seed << "SENTINEL_CONTENT\n";
+        }
+
+        auto req = make_request(base / "in", base / "out");
+        req.overwrite_existing = false;
+        req.csv_report_path = report_path;
+        auto refused = EngineFacade::run_batch(req);
+        CF_REQUIRE(!refused.has_value());
+        CF_REQUIRE(refused.error().code == ErrorCode::TargetExists);
+        CF_REQUIRE(!std::filesystem::exists(base / "out" / "a.wav", ec));
+
+        {
+            std::ifstream check(report_path, std::ios::binary);
+            const std::string content((std::istreambuf_iterator<char>(check)), {});
+            CF_REQUIRE(content == "SENTINEL_CONTENT\n");
+        }
+
+        req.overwrite_existing = true;
+        auto replaced = EngineFacade::run_batch(req);
+        CF_REQUIRE(replaced.has_value());
+        CF_REQUIRE(replaced->succeeded_count == 1);
+        CF_REQUIRE(std::filesystem::exists(base / "out" / "a.wav", ec));
+
+        {
+            std::ifstream check(report_path);
+            std::string header;
+            std::getline(check, header);
+            CF_REQUIRE(header.find("input_path") != std::string::npos);
+        }
+
+        // Direct write_batch_csv enforces overwrite policy and cleans up temp files on failure.
+        BatchSummary empty_summary{};
+        auto direct_refused = EngineFacade::write_batch_csv(report_path, empty_summary);
+        CF_REQUIRE(!direct_refused.has_value());
+        CF_REQUIRE(direct_refused.error().code == ErrorCode::TargetExists);
+
+        const auto dir_target = base / "report_dir";
+        std::filesystem::create_directory(dir_target, ec);
+        auto dir_failed = EngineFacade::write_batch_csv(dir_target, empty_summary, true);
+        CF_REQUIRE(!dir_failed.has_value());
+        CF_REQUIRE(dir_failed.error().code == ErrorCode::IoError);
+        CF_REQUIRE(std::filesystem::is_directory(dir_target, ec));
+
+        for (const auto& entry : std::filesystem::directory_iterator(base, ec)) {
+            CF_REQUIRE(entry.path().extension() != ".tmp");
+        }
 
         std::filesystem::remove_all(base, ec);
     }
