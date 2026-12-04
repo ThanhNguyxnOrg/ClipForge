@@ -116,7 +116,7 @@ The sample rate, channel count, and frame count are preserved. Clips shorter
 than approximately 50 ms pass through without filtering.
 
 ### 📦 Safe Batch Processing 🏭
-`batch <input_dir> --operation normalize|trim|both|dehum|denoise --output-dir <out> --report summary.csv`
+`batch <input_dir> --operation normalize|trim|both|dehum|denoise|voice-denoise --output-dir <out> --report summary.csv`
 - `--operation dehum` accepts the same filter options as the single-file command. Auto detection runs independently for each WAV.
 - `--operation denoise` accepts `--strength` and estimates the noise profile separately for each WAV.
 - 📁 `--recursive` preserves the input tree and skips the output directory if it is inside the input tree
