@@ -894,7 +894,6 @@ exit:
 
 int ebur128_set_max_window(ebur128_state* st, unsigned long window) {
   int errcode = EBUR128_SUCCESS;
-  size_t j;
 
   if ((st->mode & EBUR128_MODE_S) == EBUR128_MODE_S && window < 3000) {
     window = 3000;
@@ -923,16 +922,13 @@ int ebur128_set_max_window(ebur128_state* st, unsigned long window) {
     return EBUR128_ERROR_NOMEM;
   }
 
-  double* new_audio_data = (double*) malloc(new_audio_data_size);
+  double* new_audio_data = (double*) calloc(1, new_audio_data_size);
   CHECK_ERROR(!new_audio_data, EBUR128_ERROR_NOMEM, exit)
 
   st->d->window = window;
   free(st->d->audio_data);
   st->d->audio_data = new_audio_data;
   st->d->audio_data_frames = new_audio_data_frames;
-  for (j = 0; j < st->d->audio_data_frames * st->channels; ++j) {
-    st->d->audio_data[j] = 0.0;
-  }
 
   /* the first block needs 400ms of audio data */
   st->d->needed_frames = st->d->samples_in_100ms * 4;
