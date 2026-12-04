@@ -1,3 +1,4 @@
+#include "clipforge/media/image_converter.hpp"
 #include "clipforge/media/video_converter.hpp"
 #include "clipforge/services/engine_facade.hpp"
 
@@ -24,9 +25,13 @@ enum ExitCode : int {
 
 void print_help() {
     std::cout <<
-R"(ClipForge CLI — Offline Audio and Video Toolkit
+R"(ClipForge CLI — Offline Audio, Video, and Image Toolkit
 
 Usage:
+  clipforge-cli image <input> --output <output.jpg|webp|avif|png> [image options]
+  clipforge-cli image-batch <input_dir> --output-dir <output_dir> \
+      [--format jpeg|webp|avif|png] [--recursive] [--dry-run] [image options]
+
   clipforge-cli video <input> --output <output.mp4|mkv|webm> [video options]
   clipforge-cli video-batch <input_dir> --output-dir <output_dir> \
       [--container mp4|mkv|webm] [--recursive] [--dry-run] [video options]
@@ -73,11 +78,15 @@ Usage:
 
 Options:
   --codec h264|h265|av1|copy   Video codec (default: h264).
-  --quality high|balanced|small   CRF preset (default: balanced).
+  --quality high|balanced|small   Video CRF preset (default: balanced).
   --target-size-mb <MB>       Estimate target size using average video bitrate instead of CRF.
   --audio encode|copy        Audio mode (default: encode; AAC, or Opus for WebM).
   --ffmpeg <path>            Use this FFmpeg executable; look for ffprobe alongside it, then on PATH.
-  --overwrite                Replace existing video outputs (never the source).
+  --overwrite                Replace existing media outputs (never the source).
+  --quality <1-100>          Image encoder quality (JPEG, WebP, AVIF only).
+  --max-dimension <pixels>   Fit the image within a square without enlarging.
+  --strip-metadata           Strip image metadata where supported (default).
+  --keep-metadata            Ask the image encoder to preserve supported metadata.
   --hum              Select mains frequency (default: auto). Batch dehum only.
   --harmonics        Number of notches including the fundamental (default: 4).
   --high-pass-hz     Butterworth cutoff, 0 to disable (default: 0). Try 80 Hz for rumble.
@@ -653,6 +662,95 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     return (res->failed_count == 0) ? kExitOk : kExitBatchPartialFailure;
 }
 
+void print_media_error(const clipforge::Error& error) {
+    std::cerr << "Error [" << clipforge::to_string(error.code) << "]: " << error.message << '\n';
+}
+
+template <typename Item>
+int print_media_batch(const clipforge::Result<std::vector<Item>>& items, bool dry_run) {
+    if (!items) {
+        print_media_error(items.error());
+        return kExitProcessingError;
+    }
+    std::size_t succeeded = 0;
+    for (const auto& item : *items) {
+        if (item.status) {
+            ++succeeded;
+            std::cout << (dry_run ? "Would convert " : "Converted ")
+                      << item.input << " -> " << item.output << '\n';
+        } else {
+            std::cerr << item.input << " -> " << item.output << ": ";
+            print_media_error(item.status.error());
+        }
+    }
+    std::cout << (dry_run ? "Planned: " : "Succeeded: ") << succeeded << " of " << items->size() << '\n';
+    return succeeded == items->size() ? kExitOk : kExitBatchPartialFailure;
+}
+
+int cmd_image(const std::vector<std::string_view>& args, bool batch) {
+    namespace fs = std::filesystem;
+    namespace media = clipforge::media;
+    if (args.empty() || args.front().empty()) {
+        std::cerr << "Error: An image input path is required.\n";
+        return kExitUsageError;
+    }
+    const fs::path input(args.front());
+    fs::path output;
+    media::ImageBatchRequest request;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        const auto name = args[i];
+        if (name == "--overwrite") {
+            request.options.overwrite_existing = true;
+        } else if (name == "--keep-metadata" || name == "--strip-metadata") {
+            request.options.strip_metadata = name == "--strip-metadata";
+        } else if (batch && name == "--recursive") {
+            request.recursive = true;
+        } else if (batch && name == "--dry-run") {
+            request.dry_run = true;
+        } else {
+            const auto invalid = [&] {
+                std::cerr << "Error: Invalid or incomplete image argument '" << name << "'.\n";
+                return kExitUsageError;
+            };
+            if (++i == args.size()) return invalid();
+            const auto value = args[i];
+            if (name == (batch ? "--output-dir" : "--output")) {
+                output = fs::path(value);
+            } else if (name == "--quality" || name == "--max-dimension") {
+                int number{};
+                const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), number);
+                if (ec != std::errc{} || end != value.data() + value.size() || number < 1 ||
+                    (name == "--quality" ? number > 100 : number > 100000)) return invalid();
+                (name == "--quality" ? request.options.quality : request.options.max_dimension) = number;
+            } else if (batch && name == "--format") {
+                if (value == "jpeg" || value == "jpg") request.format = media::ImageFormat::Jpeg;
+                else if (value == "webp") request.format = media::ImageFormat::Webp;
+                else if (value == "avif") request.format = media::ImageFormat::Avif;
+                else if (value == "png") request.format = media::ImageFormat::Png;
+                else return invalid();
+            } else {
+                return invalid();
+            }
+        }
+    }
+    if (output.empty()) {
+        std::cerr << "Error: " << (batch ? "--output-dir" : "--output") << " is required.\n";
+        return kExitUsageError;
+    }
+    if (batch) {
+        request.input_dir = input;
+        request.output_dir = output;
+        return print_media_batch(media::convert_image_batch(request), request.dry_run);
+    }
+    const auto status = media::convert_image(input, output, request.options);
+    if (!status) {
+        print_media_error(status.error());
+        return kExitProcessingError;
+    }
+    std::cout << "Converted " << input << " -> " << output << '\n';
+    return kExitOk;
+}
+
 int cmd_video(const std::vector<std::string_view>& args, bool batch) {
     namespace fs = std::filesystem;
     namespace media = clipforge::media;
@@ -727,9 +825,6 @@ int cmd_video(const std::vector<std::string_view>& args, bool batch) {
         return kExitUsageError;
     }
 
-    const auto print_error = [](const clipforge::Error& error) {
-        std::cerr << "Error [" << clipforge::to_string(error.code) << "]: " << error.message << '\n';
-    };
     if (!batch) {
         const auto status = media::convert_video(input, output, request.options, [](const media::VideoProgress& progress) {
             std::cerr << "Encoded " << progress.seconds << " s";
@@ -737,7 +832,7 @@ int cmd_video(const std::vector<std::string_view>& args, bool batch) {
             std::cerr << '\n';
         });
         if (!status) {
-            print_error(status.error());
+            print_media_error(status.error());
             return kExitProcessingError;
         }
         std::cout << "Converted " << input << " -> " << output << '\n';
@@ -745,24 +840,7 @@ int cmd_video(const std::vector<std::string_view>& args, bool batch) {
     }
     request.input_dir = input;
     request.output_dir = output;
-    const auto items = media::convert_video_batch(request);
-    if (!items) {
-        print_error(items.error());
-        return kExitProcessingError;
-    }
-    std::size_t succeeded = 0;
-    for (const auto& item : *items) {
-        if (item.status) {
-            ++succeeded;
-            std::cout << (request.dry_run ? "Would convert " : "Converted ")
-                      << item.input << " -> " << item.output << '\n';
-        } else {
-            std::cerr << item.input << " -> " << item.output << ": ";
-            print_error(item.status.error());
-        }
-    }
-    std::cout << (request.dry_run ? "Planned: " : "Succeeded: ") << succeeded << " of " << items->size() << '\n';
-    return succeeded == items->size() ? kExitOk : kExitBatchPartialFailure;
+    return print_media_batch(media::convert_video_batch(request), request.dry_run);
 }
 
 } // namespace
@@ -788,6 +866,7 @@ int main(int argc, char* argv[]) {
         sub_args.emplace_back(argv[i]);
     }
 
+    if (subcommand == "image" || subcommand == "image-batch") return cmd_image(sub_args, subcommand == "image-batch");
     if (subcommand == "video" || subcommand == "video-batch") return cmd_video(sub_args, subcommand == "video-batch");
     if (subcommand == "voice-denoise") return cmd_voice_denoise(sub_args);
     if (subcommand == "analyze")   return cmd_analyze(sub_args);

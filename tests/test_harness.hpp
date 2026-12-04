@@ -42,5 +42,6 @@ void run_dsp_differential_tests();
 void run_batch_tests();
 void run_video_argument_tests();
 bool run_video_integration_tests();
+bool run_image_integration_tests();
 
 } // namespace clipforge::tests
