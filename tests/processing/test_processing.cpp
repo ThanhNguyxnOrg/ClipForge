@@ -434,7 +434,7 @@ void run_processing_tests() {
         auto fmt = stereo_fmt;
         fmt.sample_rate = 16000;
         fmt.byte_rate = fmt.sample_rate * fmt.block_align;
-        std::vector<float> samples(3 * fmt.sample_rate * fmt.num_channels);
+        std::vector<float> samples(std::size_t{3} * fmt.sample_rate * fmt.num_channels);
         for (std::size_t f = 0; f < samples.size() / 2; ++f) {
             const auto tone = [&](double hz) { return std::sin(tone_phase(f, hz, fmt.sample_rate)); };
             const double hum = 0.1 * tone(mains) + 0.07 * tone(2 * mains) +
@@ -461,7 +461,7 @@ void run_processing_tests() {
     }
 
     {
-        std::vector<float> samples(3 * stereo_fmt.sample_rate * stereo_fmt.num_channels);
+        std::vector<float> samples(std::size_t{3} * stereo_fmt.sample_rate * stereo_fmt.num_channels);
         for (std::size_t f = 0; f < samples.size() / 2; ++f) {
             samples[2 * f] = static_cast<float>(0.15 + 0.22 * std::sin(tone_phase(f, 20, 1000)) +
                                                 0.30 * std::sin(tone_phase(f, 250, 1000)));
