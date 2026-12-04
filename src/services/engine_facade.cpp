@@ -174,6 +174,31 @@ Result<processing::SilenceTrimResult> EngineFacade::trim_file(
     return trim_res;
 }
 
+Result<processing::DehumResult> EngineFacade::dehum_file(
+    const std::filesystem::path& input_path,
+    const std::filesystem::path& output_path,
+    const processing::DehumOptions& options,
+    bool overwrite_existing
+) {
+    auto buf = audio::WavReader::read_file(input_path);
+    if (!buf.has_value()) {
+        return std::unexpected(buf.error());
+    }
+    auto dehum_result = processing::DehumFilter::apply_in_place(*buf, options);
+    if (!dehum_result.has_value()) {
+        return std::unexpected(dehum_result.error());
+    }
+
+    audio::WavWriteOptions write_opts{};
+    write_opts.overwrite_existing = overwrite_existing;
+    write_opts.source_path_guard = input_path;
+    auto write_status = audio::WavWriter::write_file(output_path, *buf, write_opts);
+    if (!write_status.has_value()) {
+        return std::unexpected(write_status.error());
+    }
+    return dehum_result;
+}
+
 Result<std::vector<std::filesystem::path>> EngineFacade::discover_wav_files(
     const std::filesystem::path& input_dir,
     bool recursive,
@@ -389,6 +414,17 @@ Result<BatchSummary> EngineFacade::run_batch(
             }
             if (norm_opts.target_lufs) {
                 record.loudness_normalization = *norm_res;
+            }
+        }
+
+        if (request.operation == BatchOperation::Dehum) {
+            const auto dehum_result = processing::DehumFilter::apply_in_place(working_buf, request.dehum_options);
+            if (!dehum_result.has_value()) {
+                record.succeeded = false;
+                record.status_message = std::string(to_string(dehum_result.error().code)) + ": " + dehum_result.error().message;
+                ++summary.failed_count;
+                summary.records.push_back(std::move(record));
+                continue;
             }
         }
 

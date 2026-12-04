@@ -37,6 +37,27 @@ audio::AudioBuffer sine(
 
 } // namespace
 
+namespace {
+
+double tone_phase(std::size_t frame, double hz, double rate) {
+    return 2.0 * std::numbers::pi * hz * frame / rate;
+}
+
+double tone_amplitude(const audio::AudioBuffer& buffer, double hz, std::size_t channel) {
+    const auto start = buffer.sample_rate();
+    double sine = 0.0;
+    double cosine = 0.0;
+    for (std::size_t f = start; f < buffer.frame_count(); ++f) {
+        const double phase = tone_phase(f, hz, buffer.sample_rate());
+        const double value = buffer.samples()[f * buffer.channels() + channel];
+        sine += std::sin(phase) * value;
+        cosine += std::cos(phase) * value;
+    }
+    return 2.0 * std::hypot(sine, cosine) / (buffer.frame_count() - start);
+}
+
+} // namespace
+
 void run_processing_tests() {
     using namespace clipforge;
     using namespace clipforge::audio;
@@ -407,6 +428,60 @@ void run_processing_tests() {
         CF_REQUIRE(gated_norm.has_value());
         CF_REQUIRE_NEAR(gated_norm->applied_gain_db, 0.0, 1e-5);
         CF_REQUIRE(gated_norm->input_peak_linear == gated_norm->output_peak_linear);
+    }
+
+    for (const double mains : {50.0, 60.0}) {
+        auto fmt = stereo_fmt;
+        fmt.sample_rate = 16000;
+        fmt.byte_rate = fmt.sample_rate * fmt.block_align;
+        std::vector<float> samples(std::size_t{3} * fmt.sample_rate * fmt.num_channels);
+        for (std::size_t f = 0; f < samples.size() / 2; ++f) {
+            const auto tone = [&](double hz) { return std::sin(tone_phase(f, hz, fmt.sample_rate)); };
+            const double hum = 0.1 * tone(mains) + 0.07 * tone(2 * mains) +
+                               0.04 * tone(3 * mains) + 0.03 * tone(4 * mains);
+            samples[2 * f] = static_cast<float>(hum + 0.22 * tone(300) + 0.30 * tone(1000));
+            samples[2 * f + 1] = static_cast<float>(-hum + 0.17 * tone(700));
+        }
+
+        for (const auto mode : {HumFrequency::Auto, mains == 50 ? HumFrequency::Hz50 : HumFrequency::Hz60}) {
+            AudioBuffer buffer(fmt, samples);
+            const auto result = DehumFilter::apply_in_place(buffer, {mode, 4, 0.0});
+            CF_REQUIRE(result.has_value());
+            CF_REQUIRE(result->hum_hz == mains);
+            CF_REQUIRE(result->notches == 4);
+            CF_REQUIRE(buffer.sample_count() == samples.size());
+            for (int h = 1; h <= 4; ++h) {
+                CF_REQUIRE(tone_amplitude(buffer, h * mains, 0) < 0.001);
+                CF_REQUIRE(tone_amplitude(buffer, h * mains, 1) < 0.001);
+            }
+            CF_REQUIRE_NEAR(tone_amplitude(buffer, 300, 0), 0.22, 0.003);
+            CF_REQUIRE_NEAR(tone_amplitude(buffer, 1000, 0), 0.30, 0.003);
+            CF_REQUIRE_NEAR(tone_amplitude(buffer, 700, 1), 0.17, 0.003);
+        }
+    }
+
+    {
+        std::vector<float> samples(std::size_t{3} * stereo_fmt.sample_rate * stereo_fmt.num_channels);
+        for (std::size_t f = 0; f < samples.size() / 2; ++f) {
+            samples[2 * f] = static_cast<float>(0.15 + 0.22 * std::sin(tone_phase(f, 20, 1000)) +
+                                                0.30 * std::sin(tone_phase(f, 250, 1000)));
+        }
+        AudioBuffer clean(stereo_fmt, samples);
+        const auto auto_result = DehumFilter::apply_in_place(clean);
+        CF_REQUIRE(auto_result.has_value());
+        CF_REQUIRE(auto_result->notches == 0);
+        CF_REQUIRE(std::equal(samples.begin(), samples.end(), clean.samples().begin()));
+
+        CF_REQUIRE(!DehumFilter::apply_in_place(clean, {HumFrequency::Off, 4, 500.0}));
+        CF_REQUIRE(!DehumFilter::apply_in_place(clean, {HumFrequency::Off, 9, 80.0}));
+        const auto rumble_result = DehumFilter::apply_in_place(clean, {HumFrequency::Off, 4, 80.0});
+        CF_REQUIRE(rumble_result.has_value());
+        CF_REQUIRE(rumble_result->notches == 0);
+        CF_REQUIRE(rumble_result->high_pass_hz == 80.0);
+        CF_REQUIRE_NEAR(clean.samples().front(), 0.0, 1e-9);
+        CF_REQUIRE(tone_amplitude(clean, 20, 0) < 0.015);
+        CF_REQUIRE_NEAR(tone_amplitude(clean, 250, 0), 0.30, 0.003);
+        CF_REQUIRE_NEAR(tone_amplitude(clean, 250, 1), 0.0, 1e-9);
     }
 }
 

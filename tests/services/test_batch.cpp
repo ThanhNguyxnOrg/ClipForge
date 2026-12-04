@@ -441,6 +441,35 @@ void run_batch_tests() {
         csv.close();
         std::filesystem::remove_all(base, ec);
     }
+
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_dehum";
+        const auto source = base / "in" / "a.wav";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(source.parent_path(), ec);
+        write_test_wav(source);
+
+        auto req = make_request(base / "in", base / "out");
+        req.operation = BatchOperation::Dehum;
+        req.dehum_options.hum_frequency = processing::HumFrequency::Off;
+        req.dehum_options.high_pass_hz = 80.0;
+        const auto res = EngineFacade::run_batch(req);
+        CF_REQUIRE(res.has_value());
+        CF_REQUIRE(res->succeeded_count == 1);
+        CF_REQUIRE(res->failed_count == 0);
+        const auto output = audio::WavReader::read_file(base / "out" / "a.wav");
+        CF_REQUIRE(output.has_value());
+        CF_REQUIRE(output->frame_count() == 100);
+        for (const float value : output->samples()) {
+            CF_REQUIRE_NEAR(value, 0.0, 1e-7);
+        }
+        const auto overwrite = EngineFacade::dehum_file(source, source, req.dehum_options, true);
+        CF_REQUIRE(!overwrite.has_value());
+        CF_REQUIRE(overwrite.error().code == ErrorCode::PathCollision);
+
+        std::filesystem::remove_all(base, ec);
+    }
 }
 
 } // namespace clipforge::tests

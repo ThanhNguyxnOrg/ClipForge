@@ -4,6 +4,7 @@
 #include "clipforge/core/result.hpp"
 #include "clipforge/dsp/kernels.hpp"
 #include "clipforge/processing/analyzer.hpp"
+#include "clipforge/processing/dehum_filter.hpp"
 #include "clipforge/processing/normalizer.hpp"
 #include "clipforge/processing/silence_trimmer.hpp"
 
@@ -27,7 +28,8 @@ using ProgressCallback = std::function<void(
 enum class BatchOperation {
     Normalize,
     Trim,
-    NormalizeAndTrim
+    NormalizeAndTrim,
+    Dehum
 };
 
 [[nodiscard]] constexpr std::string_view to_string(BatchOperation op) noexcept {
@@ -35,6 +37,7 @@ enum class BatchOperation {
         case BatchOperation::Normalize:        return "normalize";
         case BatchOperation::Trim:             return "trim";
         case BatchOperation::NormalizeAndTrim: return "normalize+trim";
+        case BatchOperation::Dehum:            return "dehum";
     }
     return "unknown";
 }
@@ -51,6 +54,7 @@ struct BatchRequest {
     processing::NormalizeOptions normalize_options{};
     processing::SilenceTrimOptions trim_options{};
     std::optional<std::filesystem::path> csv_report_path = std::nullopt;
+    processing::DehumOptions dehum_options{};
 };
 
 struct BatchItemRecord {
@@ -93,6 +97,13 @@ public:
         const std::filesystem::path& input_path,
         const std::filesystem::path& output_path,
         const processing::SilenceTrimOptions& options = {},
+        bool overwrite_existing = false
+    );
+
+    [[nodiscard]] static Result<processing::DehumResult> dehum_file(
+        const std::filesystem::path& input_path,
+        const std::filesystem::path& output_path,
+        const processing::DehumOptions& options = {},
         bool overwrite_existing = false
     );
 
