@@ -107,6 +107,30 @@ namespace {
 
 } // namespace
 
+Status EngineFacade::voice_denoise_file(
+    const std::filesystem::path& input_path,
+    const std::filesystem::path& output_path,
+    const processing::VoiceDenoiseOptions& options,
+    bool overwrite_existing
+) {
+    const auto available = processing::VoiceDenoiser::check_available();
+    if (!available) {
+        return available;
+    }
+    auto buffer = audio::WavReader::read_file(input_path);
+    if (!buffer) {
+        return std::unexpected(buffer.error());
+    }
+    const auto status = processing::VoiceDenoiser::apply_in_place(*buffer, options);
+    if (!status) {
+        return status;
+    }
+    audio::WavWriteOptions write_options{};
+    write_options.overwrite_existing = overwrite_existing;
+    write_options.source_path_guard = input_path;
+    return audio::WavWriter::write_file(output_path, *buffer, write_options);
+}
+
 Result<processing::AudioAnalysisReport> EngineFacade::inspect_file(
     const std::filesystem::path& input_path,
     const processing::AnalysisOptions& options
@@ -281,6 +305,12 @@ Result<BatchSummary> EngineFacade::run_batch(
     const ProgressCallback& on_progress,
     const std::atomic<bool>* cancel_token
 ) {
+    if (request.operation == BatchOperation::VoiceDenoise) {
+        const auto available = processing::VoiceDenoiser::check_available();
+        if (!available) {
+            return std::unexpected(available.error());
+        }
+    }
     if (request.output_dir.empty()) {
         return make_error(ErrorCode::InvalidParameter, "Batch output directory cannot be empty.");
     }
@@ -406,6 +436,17 @@ Result<BatchSummary> EngineFacade::run_batch(
             static_cast<std::uint64_t>(working_buf.sample_count()),
             request.backend
         );
+
+        if (request.operation == BatchOperation::VoiceDenoise) {
+            const auto status = processing::VoiceDenoiser::apply_in_place(working_buf, request.voice_denoise_options);
+            if (!status) {
+                record.succeeded = false;
+                record.status_message = std::string(to_string(status.error().code)) + ": " + status.error().message;
+                ++summary.failed_count;
+                summary.records.push_back(std::move(record));
+                continue;
+            }
+        }
 
         if (request.operation == BatchOperation::Trim ||
             request.operation == BatchOperation::NormalizeAndTrim) {

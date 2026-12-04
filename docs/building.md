@@ -49,6 +49,24 @@ ctest --preset windows-x64-release --output-on-failure
 .\build\release\clipforge-bench.exe --csv benchmark_results.csv
 ```
 
+### Optional RNNoise Voice Denoising
+
+RNNoise is disabled by default. Enable it at CMake configure time, for example
+on Windows with the same MSVC and NASM preset:
+
+```powershell
+cmake --preset windows-x64-release -DCLIPFORGE_ENABLE_RNNOISE=ON
+cmake --build --preset windows-x64-release
+ctest --preset windows-x64-release --output-on-failure
+```
+
+The opt-in build requires a C compiler and downloads checksum-pinned RNNoise
+v0.2 source, its matching Xiph model archive (`0b50c45`), and libsamplerate
+0.2.2 for band-limited sample-rate conversion. The dependencies are linked
+statically; there are no runtime downloads. The direct g++ tasks and the
+default CMake build need neither dependency and report that the operation
+is unavailable. See [LICENSE](../LICENSE) for the third-party notices.
+
 ### Qt 6 Quick (CI-only)
 
 The Qt slice needs Qt 6.8, installed only on CI (`install-qt-action@v4`, `win64_msvc2022_64` + `qtshadertools`). Add `-DCLIPFORGE_BUILD_QT_UI=ON` to the configure step; the `build-test-qt` job (release commits/tags, or dispatch with `run_qt=true`) builds `clipforge-ui`, runs `qmllint` and offscreen `CTest` (`clipforge.qt_bridge`, `clipforge.qt_smoke`), packages with `windeployqt` plus the official `vc_redist`, and uploads the ZIP artifact.

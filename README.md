@@ -212,6 +212,24 @@ clipforge-cli.exe batch "D:\Recordings" --operation normalize --target-dbfs -1.0
 clipforge-cli.exe batch "D:\Recordings" --operation both --target-dbfs -1.0 --threshold-dbfs -45 --output-dir "D:\Processed" --report summary.csv --recursive
 ```
 
+### Optional RNNoise Voice Denoising
+
+Use `voice-denoise` for speech recordings with background noise such as fans
+or room noise. This mode is trained for speech, not music. Build with
+`-DCLIPFORGE_ENABLE_RNNOISE=ON` to enable it (see [Building](docs/building.md)).
+
+```powershell
+clipforge-cli.exe voice-denoise input.wav --output cleaned.wav --mix 0.75
+clipforge-cli.exe batch "D:\Recordings" --operation voice-denoise --output-dir "D:\Cleaned" --mix 0.75
+```
+
+`--mix` blends the original and cleaned audio: 0 bypasses processing and 1
+(the default) outputs only the cleaned audio. RNNoise works on 10 ms frames
+at 48 kHz, with a separate model state per channel. Other rates from 188 Hz
+up are resampled for processing and restored on output. The original sample
+rate, channel count, and frame count are preserved. At rates above 48 kHz the
+wet path does not preserve content above 24 kHz.
+
 ### 🚦 Exit Codes
 | Code | Meaning |
 |---|---|

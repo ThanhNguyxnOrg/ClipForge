@@ -52,6 +52,35 @@ void run_batch_tests() {
     using namespace clipforge;
     using namespace clipforge::services;
 
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_voice_denoise";
+        auto request = make_request(base / "in", base / "out");
+        request.operation = BatchOperation::VoiceDenoise;
+#ifdef CLIPFORGE_HAS_RNNOISE
+        const auto input_path = request.input_dir / "noise.wav";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(request.input_dir, ec);
+        write_test_wav(input_path);
+        const auto result = EngineFacade::run_batch(request);
+        CF_REQUIRE(result.has_value());
+        CF_REQUIRE(result->succeeded_count == 1);
+        const auto output = audio::WavReader::read_file(request.output_dir / input_path.filename());
+        CF_REQUIRE(output.has_value());
+        CF_REQUIRE(output->sample_rate() == 1000);
+        CF_REQUIRE(output->frame_count() == 100);
+        CF_REQUIRE(result->records.front().output_peak_linear < 0.25f);
+
+        const auto overwrite = EngineFacade::voice_denoise_file(input_path, input_path, {}, true);
+        CF_REQUIRE(!overwrite && overwrite.error().code == ErrorCode::PathCollision);
+        std::filesystem::remove_all(base, ec);
+#else
+        const auto unavailable = EngineFacade::run_batch(request);
+        CF_REQUIRE(!unavailable);
+        CF_REQUIRE(unavailable.error().message.find("CLIPFORGE_ENABLE_RNNOISE=ON") != std::string::npos);
+#endif
+    }
+
     // 1. Dry-run normalize: counted as success, nothing written
     {
         const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_dry";

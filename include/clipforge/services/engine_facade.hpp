@@ -8,6 +8,7 @@
 #include "clipforge/processing/normalizer.hpp"
 #include "clipforge/processing/silence_trimmer.hpp"
 #include "clipforge/processing/spectral_denoiser.hpp"
+#include "clipforge/processing/voice_denoiser.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -31,7 +32,8 @@ enum class BatchOperation {
     Trim,
     NormalizeAndTrim,
     Dehum,
-    Denoise
+    Denoise,
+    VoiceDenoise
 };
 
 [[nodiscard]] constexpr std::string_view to_string(BatchOperation op) noexcept {
@@ -41,6 +43,7 @@ enum class BatchOperation {
         case BatchOperation::NormalizeAndTrim: return "normalize+trim";
         case BatchOperation::Dehum:            return "dehum";
         case BatchOperation::Denoise:          return "denoise";
+        case BatchOperation::VoiceDenoise:     return "voice-denoise";
     }
     return "unknown";
 }
@@ -54,6 +57,7 @@ struct BatchRequest {
     bool overwrite_existing = false;
     dsp::Backend backend = dsp::Backend::Auto;
 
+    processing::VoiceDenoiseOptions voice_denoise_options{};
     processing::NormalizeOptions normalize_options{};
     processing::SilenceTrimOptions trim_options{};
     std::optional<std::filesystem::path> csv_report_path = std::nullopt;
@@ -85,6 +89,13 @@ struct BatchSummary {
 // Public Qt-ready engine facade. Stateless and thread-safe per call.
 class EngineFacade {
 public:
+    [[nodiscard]] static Status voice_denoise_file(
+        const std::filesystem::path& input_path,
+        const std::filesystem::path& output_path,
+        const processing::VoiceDenoiseOptions& options = {},
+        bool overwrite_existing = false
+    );
+
     [[nodiscard]] static Result<processing::AudioAnalysisReport> inspect_file(
         const std::filesystem::path& input_path,
         const processing::AnalysisOptions& options = {}

@@ -26,6 +26,8 @@ void print_help() {
 R"(ClipForge CLI — Offline Audio Inspection & Batch Processing Toolkit
 
 Usage:
+  clipforge-cli voice-denoise <input.wav> --output <cleaned.wav> [--mix <0-1>]
+
   clipforge-cli analyze <input.wav> [--backend auto|cpp|asm]
 
   clipforge-cli normalize <input.wav> \
@@ -48,8 +50,9 @@ Usage:
   clipforge-cli denoise <input.wav> --output <cleaned.wav> [--strength <0-1>]
 
   clipforge-cli batch <input_dir> \
-      --operation normalize|trim|both|dehum|denoise \
+      --operation normalize|trim|both|dehum|denoise|voice-denoise \
       --output-dir <output_dir> \
+      [--mix <0-1>] \
       [--target-dbfs <float> | --loudness | --target-lufs <float>] \
       [--true-peak-dbtp <float>] [--max-gain-db <float>] \
       [--threshold-dbfs <float>] \
@@ -69,6 +72,8 @@ Options:
   --high-pass-hz     Butterworth cutoff, 0 to disable (default: 0). Try 80 Hz for rumble.
   --strength         Denoise strength: 0 bypasses, 1 is strongest (default).
                      In batch mode, requires --operation denoise.
+  --mix              RNNoise wet mix: 0 bypasses, 1 is fully wet (default).
+                     Requires voice-denoise and a build with CLIPFORGE_ENABLE_RNNOISE=ON.
   --help, -h         Show this help message and exit.
   --legacy-peak      Use sample-peak trim detection instead of adaptive RMS.
   --loudness         Normalize to -16 LUFS unless --target-lufs is specified.
@@ -159,6 +164,51 @@ struct NormalizeFlags {
         return true;
     }
 };
+
+[[nodiscard]] bool parse_voice_mix(std::string_view value, clipforge::processing::VoiceDenoiseOptions& options) {
+    const auto mix = parse_double(value);
+    if (!mix || *mix < 0.0 || *mix > 1.0) {
+        std::cerr << "Error: --mix must be between 0 and 1.\n";
+        return false;
+    }
+    options.mix = *mix;
+    return true;
+}
+
+int cmd_voice_denoise(const std::vector<std::string_view>& args) {
+    if (args.empty()) {
+        std::cerr << "Error: 'voice-denoise' requires an <input.wav> path.\n";
+        return kExitUsageError;
+    }
+
+    const std::filesystem::path input_path(args[0]);
+    std::filesystem::path output_path;
+    clipforge::processing::VoiceDenoiseOptions options{};
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == "--output" && i + 1 < args.size()) {
+            output_path = std::filesystem::path(args[++i]);
+        } else if (args[i] == "--mix" && i + 1 < args.size()) {
+            if (!parse_voice_mix(args[++i], options)) return kExitUsageError;
+        } else {
+            std::cerr << "Error: Unknown or incomplete argument '" << args[i] << "'.\n";
+            return kExitUsageError;
+        }
+    }
+    if (output_path.empty()) {
+        std::cerr << "Error: --output <cleaned.wav> is required for voice-denoise.\n";
+        return kExitUsageError;
+    }
+
+    const auto status = clipforge::services::EngineFacade::voice_denoise_file(input_path, output_path, options);
+    if (!status) {
+        std::cerr << "Error [" << clipforge::to_string(status.error().code) << "]: "
+                  << status.error().message << "\n";
+        return kExitProcessingError;
+    }
+    std::cout << "Voice denoised '" << input_path.string() << "' -> '" << output_path.string() << "'\n"
+              << "  Mix: " << options.mix << "\n";
+    return kExitOk;
+}
 
 int cmd_analyze(const std::vector<std::string_view>& args) {
     if (args.empty()) {
@@ -477,12 +527,15 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     req.input_dir = std::filesystem::path(args[0]);
     bool has_dehum_options = false;
     bool has_strength = false;
+    bool has_voice_mix = false;
 
     for (std::size_t i = 1; i < args.size(); ++i) {
         const auto name = args[i];
         if (name == "--operation" && i + 1 < args.size()) {
             const auto op = args[++i];
-            if (op == "normalize") {
+            if (op == "voice-denoise") {
+                req.operation = clipforge::services::BatchOperation::VoiceDenoise;
+            } else if (op == "normalize") {
                 req.operation = clipforge::services::BatchOperation::Normalize;
             } else if (op == "trim") {
                 req.operation = clipforge::services::BatchOperation::Trim;
@@ -507,6 +560,9 @@ int cmd_batch(const std::vector<std::string_view>& args) {
             has_strength = true;
         } else if (args[i] == "--output-dir" && i + 1 < args.size()) {
             req.output_dir = std::filesystem::path(args[++i]);
+        } else if (args[i] == "--mix" && i + 1 < args.size()) {
+            if (!parse_voice_mix(args[++i], req.voice_denoise_options)) return kExitUsageError;
+            has_voice_mix = true;
         } else if (NormalizeFlags::recognizes(args[i])) {
             if (!flags.parse(args, i, req.normalize_options)) {
                 return kExitUsageError;
@@ -560,6 +616,11 @@ int cmd_batch(const std::vector<std::string_view>& args) {
         return kExitUsageError;
     }
 
+    if (has_voice_mix && req.operation != clipforge::services::BatchOperation::VoiceDenoise) {
+        std::cerr << "Error: --mix requires --operation voice-denoise.\n";
+        return kExitUsageError;
+    }
+
     auto res = clipforge::services::EngineFacade::run_batch(req);
     if (!res.has_value()) {
         std::cerr << "Error [" << clipforge::to_string(res.error().code) << "]: "
@@ -604,6 +665,7 @@ int main(int argc, char* argv[]) {
         sub_args.emplace_back(argv[i]);
     }
 
+    if (subcommand == "voice-denoise") return cmd_voice_denoise(sub_args);
     if (subcommand == "analyze")   return cmd_analyze(sub_args);
     if (subcommand == "normalize") return cmd_normalize(sub_args);
     if (subcommand == "trim")      return cmd_trim(sub_args);

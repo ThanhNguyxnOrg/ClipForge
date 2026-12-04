@@ -144,6 +144,76 @@ void check_spectral_denoise(audio::WavFormatInfo format) {
 
 } // namespace
 
+namespace {
+
+void check_voice_denoise(audio::WavFormatInfo stereo) {
+    using processing::VoiceDenoiser;
+#ifdef CLIPFORGE_HAS_RNNOISE
+    CF_REQUIRE(VoiceDenoiser::check_available());
+    for (const unsigned rate : {16000u, 44100u, 48000u}) {
+        stereo.sample_rate = rate;
+        stereo.byte_rate = stereo.sample_rate * stereo.block_align;
+        const std::size_t frames = static_cast<std::size_t>(rate) + 37;
+        const std::size_t channels = stereo.num_channels;
+        std::vector<float> reference(frames);
+        std::vector<float> input(frames * channels);
+        std::mt19937 generator(7654);
+        for (std::size_t i = 0; i < frames; ++i) {
+            const double time = static_cast<double>(i) / rate;
+            const double noise = 0.075 * (2.0 * generator() / std::mt19937::max() - 1.0);
+            if (time >= 0.5) {
+                const double phase = 2.0 * std::numbers::pi * 197.0 * time;
+                reference[i] = static_cast<float>(0.37 * std::sin(phase) + 0.20 * std::sin(2 * phase) +
+                                                  0.09 * std::sin(3 * phase) + 0.04 * std::sin(6 * phase));
+            }
+            input[i * channels] = static_cast<float>(reference[i] + noise);
+        }
+        audio::AudioBuffer wet(stereo, input);
+        audio::AudioBuffer mixed(stereo, input);
+        audio::AudioBuffer bypass(stereo, input);
+        CF_REQUIRE(VoiceDenoiser::apply_in_place(wet));
+        CF_REQUIRE(VoiceDenoiser::apply_in_place(mixed, {0.5}));
+        CF_REQUIRE(VoiceDenoiser::apply_in_place(bypass, {0.0}));
+        CF_REQUIRE(!VoiceDenoiser::apply_in_place(bypass, {-0.1}));
+        CF_REQUIRE(wet.sample_rate() == rate);
+        CF_REQUIRE(wet.frame_count() == frames);
+        CF_REQUIRE(wet.channels() == channels);
+
+        double quiet_in = 0.0;
+        double quiet_out = 0.0;
+        double voice_dot = 0.0;
+        double voice_power = 0.0;
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto j = i * channels;
+            const double dry = input[j];
+            const double cleaned = wet.samples()[j];
+            CF_REQUIRE(std::isfinite(cleaned));
+            CF_REQUIRE_NEAR(wet.samples()[j + 1], 0.0, 1e-10);
+            CF_REQUIRE(bypass.samples()[j] == input[j]);
+            CF_REQUIRE_NEAR(mixed.samples()[j], (dry + cleaned) / 2.0, 1e-7);
+            if (i >= rate / 5 && i < 2 * rate / 5) {
+                quiet_in += dry * dry;
+                quiet_out += cleaned * cleaned;
+            }
+            if (i >= 4 * rate / 5) {
+                const double signal = reference[i];
+                voice_dot += signal * cleaned;
+                voice_power += signal * signal;
+            }
+        }
+        CF_REQUIRE(quiet_out < 0.5 * quiet_in);
+        CF_REQUIRE(voice_dot > 0.35 * voice_power);
+    }
+#else
+    audio::AudioBuffer buffer(stereo, {0.1f, 0.0f});
+    const auto unavailable = VoiceDenoiser::apply_in_place(buffer);
+    CF_REQUIRE(!unavailable);
+    CF_REQUIRE(unavailable.error().message.find("CLIPFORGE_ENABLE_RNNOISE=ON") != std::string::npos);
+#endif
+}
+
+} // namespace
+
 void run_processing_tests() {
     using namespace clipforge;
     using namespace clipforge::audio;
@@ -156,6 +226,8 @@ void run_processing_tests() {
     stereo_fmt.bits_per_sample = 32;
     stereo_fmt.block_align = 8;
     stereo_fmt.byte_rate = 8000;
+
+    check_voice_denoise(stereo_fmt);
 
     // 1. Silent input normalization safety
     {
