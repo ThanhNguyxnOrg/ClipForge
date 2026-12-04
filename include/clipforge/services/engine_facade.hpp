@@ -7,6 +7,7 @@
 #include "clipforge/processing/dehum_filter.hpp"
 #include "clipforge/processing/normalizer.hpp"
 #include "clipforge/processing/silence_trimmer.hpp"
+#include "clipforge/processing/spectral_denoiser.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -29,7 +30,8 @@ enum class BatchOperation {
     Normalize,
     Trim,
     NormalizeAndTrim,
-    Dehum
+    Dehum,
+    Denoise
 };
 
 [[nodiscard]] constexpr std::string_view to_string(BatchOperation op) noexcept {
@@ -38,6 +40,7 @@ enum class BatchOperation {
         case BatchOperation::Trim:             return "trim";
         case BatchOperation::NormalizeAndTrim: return "normalize+trim";
         case BatchOperation::Dehum:            return "dehum";
+        case BatchOperation::Denoise:          return "denoise";
     }
     return "unknown";
 }
@@ -55,6 +58,7 @@ struct BatchRequest {
     processing::SilenceTrimOptions trim_options{};
     std::optional<std::filesystem::path> csv_report_path = std::nullopt;
     processing::DehumOptions dehum_options{};
+    processing::DenoiseOptions denoise_options{};
 };
 
 struct BatchItemRecord {
@@ -104,6 +108,13 @@ public:
         const std::filesystem::path& input_path,
         const std::filesystem::path& output_path,
         const processing::DehumOptions& options = {},
+        bool overwrite_existing = false
+    );
+
+    [[nodiscard]] static Status denoise_file(
+        const std::filesystem::path& input_path,
+        const std::filesystem::path& output_path,
+        const processing::DenoiseOptions& options = {},
         bool overwrite_existing = false
     );
 

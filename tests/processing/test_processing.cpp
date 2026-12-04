@@ -58,6 +58,88 @@ double tone_amplitude(const audio::AudioBuffer& buffer, double hz, std::size_t c
 
 } // namespace
 
+namespace {
+
+void check_spectral_denoise(audio::WavFormatInfo format) {
+    using namespace processing;
+    constexpr std::size_t rate = 16000;
+    const std::size_t channels = format.num_channels;
+    format.sample_rate = rate;
+    format.byte_rate = format.sample_rate * format.block_align;
+    const std::size_t frames = 3 * rate + 33;
+    std::vector<float> clean(frames * channels);
+    std::vector<float> noisy(clean.size());
+    std::mt19937 rng(731);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const double time = static_cast<double>(i) / rate;
+        const double within = time - std::floor(time);
+        const double envelope = std::clamp(std::min(within - 0.25, 0.85 - within) / 0.045, 0.0, 1.0);
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            const double hz = channel == 0 ? 173.0 : 311.0;
+            const double angle = 2.0 * std::numbers::pi * hz * time;
+            const double voice = 0.21 * std::sin(angle) + 0.115 * std::sin(2 * angle) +
+                                 0.068 * std::sin(3 * angle) + 0.036 * std::sin(5 * angle);
+            const auto j = i * channels + channel;
+            clean[j] = static_cast<float>(envelope * voice);
+            const double noise = 0.15 * (2.0 * rng() / std::mt19937::max() - 1.0);
+            noisy[j] = static_cast<float>(clean[j] + noise);
+        }
+    }
+
+    audio::AudioBuffer bypass(format, noisy);
+    CF_REQUIRE(SpectralDenoiser::apply_in_place(bypass, {0.0}));
+    CF_REQUIRE(std::equal(noisy.begin(), noisy.end(), bypass.samples().begin()));
+    CF_REQUIRE(!SpectralDenoiser::apply_in_place(bypass, {1.01}));
+
+    audio::AudioBuffer strong(format, noisy);
+    audio::AudioBuffer mild(format, noisy);
+    CF_REQUIRE(SpectralDenoiser::apply_in_place(strong));
+    CF_REQUIRE(SpectralDenoiser::apply_in_place(mild, {0.4}));
+    CF_REQUIRE(strong.frame_count() == frames);
+    CF_REQUIRE(strong.channels() == channels);
+    CF_REQUIRE(strong.sample_rate() == rate);
+
+    for (std::size_t channel = 0; channel < channels; ++channel) {
+        double before_error = 0.0;
+        double after_error = 0.0;
+        double signal_power = 0.0;
+        double signal_dot = 0.0;
+        double before_quiet = 0.0;
+        double mild_quiet = 0.0;
+        double strong_quiet = 0.0;
+        for (std::size_t i = 0; i < frames; ++i) {
+            const auto j = i * channels + channel;
+            const auto within = i % rate;
+            if (within >= 3 * rate / 10 && within < 8 * rate / 10) {
+                const double before = noisy[j] - clean[j];
+                const double after = strong.samples()[j] - clean[j];
+                before_error += before * before;
+                after_error += after * after;
+                signal_power += clean[j] * clean[j];
+                signal_dot += strong.samples()[j] * clean[j];
+            } else if (within < rate / 5) {
+                before_quiet += noisy[j] * noisy[j];
+                mild_quiet += mild.samples()[j] * mild.samples()[j];
+                strong_quiet += strong.samples()[j] * strong.samples()[j];
+            }
+        }
+        CF_REQUIRE(10.0 * std::log10(before_error / after_error) > 4.0);
+        CF_REQUIRE_NEAR(signal_dot / signal_power, 1.0, 0.08);
+        CF_REQUIRE(strong_quiet < 0.2 * before_quiet);
+        CF_REQUIRE(strong_quiet < mild_quiet);
+        CF_REQUIRE(mild_quiet < before_quiet);
+    }
+
+    audio::AudioBuffer silence(format, std::vector<float>(2 * rate * channels));
+    CF_REQUIRE(SpectralDenoiser::apply_in_place(silence));
+    CF_REQUIRE(std::all_of(silence.samples().begin(), silence.samples().end(), [](float s) { return s == 0.0f; }));
+    silence.samples().front() = std::numeric_limits<float>::quiet_NaN();
+    const auto invalid = SpectralDenoiser::apply_in_place(silence);
+    CF_REQUIRE(!invalid && invalid.error().code == ErrorCode::InvalidSampleValue);
+}
+
+} // namespace
+
 void run_processing_tests() {
     using namespace clipforge;
     using namespace clipforge::audio;
@@ -483,6 +565,8 @@ void run_processing_tests() {
         CF_REQUIRE_NEAR(tone_amplitude(clean, 250, 0), 0.30, 0.003);
         CF_REQUIRE_NEAR(tone_amplitude(clean, 250, 1), 0.0, 1e-9);
     }
+
+    check_spectral_denoise(stereo_fmt);
 }
 
 } // namespace clipforge::tests

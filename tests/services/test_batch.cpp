@@ -470,6 +470,40 @@ void run_batch_tests() {
 
         std::filesystem::remove_all(base, ec);
     }
+
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_denoise";
+        const auto source = base / "in" / "noise.wav";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(source.parent_path(), ec);
+
+        std::vector<float> samples(1000);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            samples[i] = i % 2 == 0 ? 0.2f : -0.2f;
+        }
+        const audio::AudioBuffer input(mono_fmt(), samples);
+        CF_REQUIRE(audio::WavWriter::write_file(source, input).has_value());
+
+        auto request = make_request(base / "in", base / "out");
+        request.operation = BatchOperation::Denoise;
+        const auto result = EngineFacade::run_batch(request);
+        CF_REQUIRE(result.has_value());
+        CF_REQUIRE(result->succeeded_count == 1);
+        const auto output = audio::WavReader::read_file(base / "out" / source.filename());
+        CF_REQUIRE(output.has_value());
+        CF_REQUIRE(output->frame_count() == input.frame_count());
+        double output_power = 0.0;
+        for (std::size_t i = 100; i < 900; ++i) {
+            const double value = output->samples()[i];
+            output_power += value * value;
+        }
+        CF_REQUIRE(output_power / 800 < 0.01);
+
+        const auto overwrite = EngineFacade::denoise_file(source, source, request.denoise_options, true);
+        CF_REQUIRE(!overwrite && overwrite.error().code == ErrorCode::PathCollision);
+        std::filesystem::remove_all(base, ec);
+    }
 }
 
 } // namespace clipforge::tests

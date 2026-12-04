@@ -101,9 +101,24 @@ high-pass is off by default; try 60–100 Hz, noting that it also attenuates
 wanted bass below the cutoff. Use `--hum off` for high-pass filtering alone.
 Neither filter changes the recording length or channel count.
 
+### Spectral Noise Reduction
+
+`denoise input.wav --output cleaned.wav --strength 0.7` reduces steady noise
+such as room hiss or a fan. It estimates the noise spectrum from the quietest
+20% of overlapping Hann windows in each channel, then attenuates bins near the
+noise floor. Smoothing across time and frequency reduces isolated tonal artifacts
+(often called musical noise).
+
+`--strength` ranges from 0 (bypass) to 1 (default, up to 18 dB of per-bin
+attenuation). Start lower if the recording has no quiet gaps: wanted sound can
+be mistaken for noise, and a fixed profile does not track changing noise.
+The sample rate, channel count, and frame count are preserved. Clips shorter
+than approximately 50 ms pass through without filtering.
+
 ### 📦 Safe Batch Processing 🏭
-`batch <input_dir> --operation normalize|trim|both|dehum --output-dir <out> --report summary.csv`
+`batch <input_dir> --operation normalize|trim|both|dehum|denoise --output-dir <out> --report summary.csv`
 - `--operation dehum` accepts the same filter options as the single-file command. Auto detection runs independently for each WAV.
+- `--operation denoise` accepts `--strength` and estimates the noise profile separately for each WAV.
 - 📁 `--recursive` preserves the input tree and skips the output directory if it is inside the input tree
 - 👀 `--dry-run` for safe previews
 - 🚧 Collision detection (input == output, duplicate targets, existing files)
@@ -185,6 +200,10 @@ clipforge-cli.exe dehum input.wav --hum 50 --high-pass-hz 80 --output filtered.w
 
 # Detect mains hum separately in every WAV
 clipforge-cli.exe batch "D:\Recordings" --operation dehum --output-dir "D:\Filtered"
+
+# Reduce steady background noise
+clipforge-cli.exe denoise input.wav --output cleaned.wav --strength 0.7
+clipforge-cli.exe batch "D:\Recordings" --operation denoise --output-dir "D:\Cleaned" --strength 0.7
 
 # 🏭 Batch a directory (preview first 👀)
 clipforge-cli.exe batch "D:\Recordings" --operation normalize --target-dbfs -1.0 --output-dir "D:\Processed" --report summary.csv --dry-run
@@ -285,7 +304,7 @@ ClipForge/
 │   ├── processing/                # 🔍 analyzer, 🎚️ normalizer, ✂️ trimmer
 │   └── services/engine_facade.hpp # 🏭 Qt-ready facade, batch, CSV, cancel
 ├── src/                           # C++ impl + dsp/asm/win64/kernels_sse2.asm
-├── apps/cli/main.cpp              # analyze | normalize | trim | dehum | batch
+├── apps/cli/main.cpp              # analyze | normalize | trim | dehum | denoise | batch
 ├── apps/qt/                       # 🖥️ Qt 6 Quick slice 1: bridge, queue model, QML, headless tests
 ├── tests/                         # wav + processing + dsp-differential + batch
 ├── benchmarks/main_bench.cpp

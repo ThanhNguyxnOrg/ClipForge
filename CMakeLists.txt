@@ -41,6 +41,7 @@ set(CLIPFORGE_CORE_SOURCES
     src/processing/loudness.cpp
     src/processing/normalizer.cpp
     src/processing/silence_trimmer.cpp
+    src/processing/spectral_denoiser.cpp
     src/services/engine_facade.cpp
 )
 
