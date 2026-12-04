@@ -1,3 +1,4 @@
+#include "clipforge/media/video_converter.hpp"
 #include "clipforge/services/engine_facade.hpp"
 
 #include <charconv>
@@ -23,9 +24,13 @@ enum ExitCode : int {
 
 void print_help() {
     std::cout <<
-R"(ClipForge CLI — Offline Audio Inspection & Batch Processing Toolkit
+R"(ClipForge CLI — Offline Audio and Video Toolkit
 
 Usage:
+  clipforge-cli video <input> --output <output.mp4|mkv|webm> [video options]
+  clipforge-cli video-batch <input_dir> --output-dir <output_dir> \
+      [--container mp4|mkv|webm] [--recursive] [--dry-run] [video options]
+
   clipforge-cli voice-denoise <input.wav> --output <cleaned.wav> [--mix <0-1>]
 
   clipforge-cli analyze <input.wav> [--backend auto|cpp|asm]
@@ -67,6 +72,12 @@ Usage:
       [--dry-run]
 
 Options:
+  --codec h264|h265|av1|copy   Video codec (default: h264).
+  --quality high|balanced|small   CRF preset (default: balanced).
+  --target-size-mb <MB>       Estimate target size using average video bitrate instead of CRF.
+  --audio encode|copy        Audio mode (default: encode; AAC, or Opus for WebM).
+  --ffmpeg <path>            Use this FFmpeg executable; look for ffprobe alongside it, then on PATH.
+  --overwrite                Replace existing video outputs (never the source).
   --hum              Select mains frequency (default: auto). Batch dehum only.
   --harmonics        Number of notches including the fundamental (default: 4).
   --high-pass-hz     Butterworth cutoff, 0 to disable (default: 0). Try 80 Hz for rumble.
@@ -642,6 +653,118 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     return (res->failed_count == 0) ? kExitOk : kExitBatchPartialFailure;
 }
 
+int cmd_video(const std::vector<std::string_view>& args, bool batch) {
+    namespace fs = std::filesystem;
+    namespace media = clipforge::media;
+    if (args.empty()) {
+        std::cerr << "Error: A video input path is required.\n";
+        return kExitUsageError;
+    }
+
+    media::VideoBatchRequest request;
+    const fs::path input(args[0]);
+    fs::path output;
+    bool has_quality = false;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        const auto name = args[i];
+        if (name == "--overwrite") {
+            request.options.overwrite_existing = true;
+            continue;
+        }
+        if (batch && name == "--recursive") {
+            request.recursive = true;
+            continue;
+        }
+        if (batch && name == "--dry-run") {
+            request.dry_run = true;
+            continue;
+        }
+        const auto invalid = [&] {
+            std::cerr << "Error: Invalid or incomplete video argument '" << name << "'.\n";
+            return kExitUsageError;
+        };
+        if (++i == args.size()) return invalid();
+        const auto value = args[i];
+        if (name == (batch ? "--output-dir" : "--output")) {
+            output = fs::path(value);
+        } else if (name == "--ffmpeg" && !value.empty()) {
+            request.options.ffmpeg_path = fs::path(value);
+        } else if (name == "--codec") {
+            if (value == "h264") request.options.codec = media::VideoCodec::H264;
+            else if (value == "h265") request.options.codec = media::VideoCodec::H265;
+            else if (value == "av1") request.options.codec = media::VideoCodec::Av1;
+            else if (value == "copy") request.options.codec = media::VideoCodec::Copy;
+            else return invalid();
+        } else if (name == "--audio") {
+            if (value == "encode") request.options.audio = media::AudioMode::Encode;
+            else if (value == "copy") request.options.audio = media::AudioMode::Copy;
+            else return invalid();
+        } else if (name == "--quality") {
+            has_quality = true;
+            if (value == "high") request.options.quality = media::VideoQuality::High;
+            else if (value == "balanced") request.options.quality = media::VideoQuality::Balanced;
+            else if (value == "small") request.options.quality = media::VideoQuality::Small;
+            else return invalid();
+        } else if (name == "--target-size-mb") {
+            request.options.target_size_mb = parse_double(value);
+            if (!request.options.target_size_mb || *request.options.target_size_mb <= 0.0) return invalid();
+        } else if (batch && name == "--container") {
+            if (value == "mp4") request.container = media::VideoContainer::Mp4;
+            else if (value == "mkv") request.container = media::VideoContainer::Mkv;
+            else if (value == "webm") request.container = media::VideoContainer::Webm;
+            else return invalid();
+        } else {
+            return invalid();
+        }
+    }
+
+    if (output.empty() || input.empty()) {
+        std::cerr << "Error: Input and " << (batch ? "--output-dir" : "--output") << " are required.\n";
+        return kExitUsageError;
+    }
+    if (has_quality && (request.options.target_size_mb || request.options.codec == media::VideoCodec::Copy)) {
+        std::cerr << "Error: --quality requires CRF encoding and cannot be used with --target-size-mb or --codec copy.\n";
+        return kExitUsageError;
+    }
+
+    const auto print_error = [](const clipforge::Error& error) {
+        std::cerr << "Error [" << clipforge::to_string(error.code) << "]: " << error.message << '\n';
+    };
+    if (!batch) {
+        const auto status = media::convert_video(input, output, request.options, [](const media::VideoProgress& progress) {
+            std::cerr << "Encoded " << progress.seconds << " s";
+            if (progress.duration) std::cerr << " / " << *progress.duration << " s";
+            std::cerr << '\n';
+        });
+        if (!status) {
+            print_error(status.error());
+            return kExitProcessingError;
+        }
+        std::cout << "Converted " << input << " -> " << output << '\n';
+        return kExitOk;
+    }
+    request.input_dir = input;
+    request.output_dir = output;
+    const auto items = media::convert_video_batch(request);
+    if (!items) {
+        print_error(items.error());
+        return kExitProcessingError;
+    }
+    std::size_t succeeded = 0;
+    for (const auto& item : *items) {
+        if (item.status) {
+            ++succeeded;
+            std::cout << (request.dry_run ? "Would convert " : "Converted ")
+                      << item.input << " -> " << item.output << '\n';
+        } else {
+            std::cerr << item.input << " -> " << item.output << ": ";
+            print_error(item.status.error());
+        }
+    }
+    std::cout << (request.dry_run ? "Planned: " : "Succeeded: ") << succeeded << " of " << items->size() << '\n';
+    return succeeded == items->size() ? kExitOk : kExitBatchPartialFailure;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -665,6 +788,7 @@ int main(int argc, char* argv[]) {
         sub_args.emplace_back(argv[i]);
     }
 
+    if (subcommand == "video" || subcommand == "video-batch") return cmd_video(sub_args, subcommand == "video-batch");
     if (subcommand == "voice-denoise") return cmd_voice_denoise(sub_args);
     if (subcommand == "analyze")   return cmd_analyze(sub_args);
     if (subcommand == "normalize") return cmd_normalize(sub_args);

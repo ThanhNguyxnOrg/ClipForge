@@ -24,6 +24,18 @@ int main(int argc, char* argv[]) {
             clipforge::tests::run_batch_tests();
             std::cout << "[PASS] Batch service & safety tests\n";
         }
+        if (filter == "all" || filter == "video") {
+            clipforge::tests::run_video_argument_tests();
+            std::cout << "[PASS] Video argument planning and Windows quoting\n";
+        }
+        if (filter == "all" || filter == "video-ffmpeg") {
+            if (clipforge::tests::run_video_integration_tests()) {
+                std::cout << "[PASS] FFmpeg conversion, progress, and guarded output\n";
+            } else {
+                std::cout << "[SKIP] ffmpeg or ffprobe not found on PATH\n";
+                if (filter == "video-ffmpeg") return 77;
+            }
+        }
     } catch (const std::exception& ex) {
         std::cerr << "[FAIL] " << ex.what() << "\n";
         return 1;
