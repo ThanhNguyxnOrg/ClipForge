@@ -76,3 +76,27 @@ First public MVP release.
 - skip the output tree during recursive discovery ([fab527a](https://github.com/ThanhNguyxnOrg/ClipForge/commit/fab527a88f0b5b19362f19781579e34444d25f29))
 - use batch discovery to populate the queue ([8414650](https://github.com/ThanhNguyxnOrg/ClipForge/commit/8414650dc4fc0ceee9c9de23c91ffb2d066ba81b))
 
+## [0.2.3] - 2026-12-04
+
+### Bug Fixes and Performance
+
+- guard report paths against collisions and write reports atomically (#9) ([a3c501e](https://github.com/ThanhNguyxnOrg/ClipForge/commit/a3c501e0cf22a1e5108388c314a67ffe4ffcc195))
+
+### Other changes
+
+- chore(codeowners): fix invalid owner and request both maintainer and owner team (#10) ([c627473](https://github.com/ThanhNguyxnOrg/ClipForge/commit/c6274733ceb16da8de166216beb7d4e2f16a4aec))
+- Make silence trimming resilient to background noise ([ad96e23](https://github.com/ThanhNguyxnOrg/ClipForge/commit/ad96e235976cb67b75a769eb436dab651ac66e01))
+- Add LUFS normalization with a true-peak limiter ([552f98b](https://github.com/ThanhNguyxnOrg/ClipForge/commit/552f98bc896c779e04990b98445ef76c55d7b02a))
+- Initialize the libebur128 replacement buffer at allocation ([e7832d9](https://github.com/ThanhNguyxnOrg/ClipForge/commit/e7832d97f50d018690ccaee6d7c4cf705d552ea8))
+- Add mains hum removal and high-pass filtering ([dd9560d](https://github.com/ThanhNguyxnOrg/ClipForge/commit/dd9560df680acdd4810892107cb1c4e2360175d9))
+- Add spectral noise reduction for WAV files ([5c76bb1](https://github.com/ThanhNguyxnOrg/ClipForge/commit/5c76bb1eff4ace4a1d0dce4647bd71639c08a924))
+- Add optional RNNoise voice denoising ([aa5b920](https://github.com/ThanhNguyxnOrg/ClipForge/commit/aa5b920359053e175dcb15198e3f0939bc36a06a))
+- Verify atomic batch reports with empty loudness fields ([efd7df7](https://github.com/ThanhNguyxnOrg/ClipForge/commit/efd7df7e62bc89f471d529ba48f7e6ebf6607ed5))
+- Widen synthetic audio buffer size arithmetic ([8dbbd4f](https://github.com/ThanhNguyxnOrg/ClipForge/commit/8dbbd4ff5197f2108062b7239edbeaf21f1d6406))
+- Evaluate spectral denoise test metrics in double precision ([336f1a3](https://github.com/ThanhNguyxnOrg/ClipForge/commit/336f1a3b4144f52dcd4a0bd73c7ef561b37433ae))
+- List voice denoising in the stacked batch documentation ([7e8605a](https://github.com/ThanhNguyxnOrg/ClipForge/commit/7e8605acc34b7e371ab8f709b2eecaa614cf79b5))
+- Add FFmpeg video conversion and compression ([450dca1](https://github.com/ThanhNguyxnOrg/ClipForge/commit/450dca19e72b154eab53a2e4e265d060e32571ad))
+- Add libvips image compression and conversion ([f6e86ec](https://github.com/ThanhNguyxnOrg/ClipForge/commit/f6e86ec951e288caba6ae54c2f45bceb86fea39e))
+- chore: sync centrally managed CODEOWNERS ([db135d2](https://github.com/ThanhNguyxnOrg/ClipForge/commit/db135d2212aaf4aa68b8027d652a5ff15e6e055e))
+- chore: remove superseded CODEOWNERS ([9b3d3d0](https://github.com/ThanhNguyxnOrg/ClipForge/commit/9b3d3d0bb09e8d8621b884006d73007262fe4388))
+
