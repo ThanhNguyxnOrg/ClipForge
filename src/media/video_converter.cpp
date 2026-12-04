@@ -1,31 +1,15 @@
 #include "video_arguments.hpp"
+#include "media_output.hpp"
 
-#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <initializer_list>
-#include <random>
-#include <set>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace clipforge::media {
 namespace {
 
 namespace fs = std::filesystem;
-
-std::string extension(const fs::path& path) {
-    auto ext = path.extension().string();
-    for (auto& c : ext) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return ext;
-}
+using namespace detail;
 
 fs::path container_extension(VideoContainer container) {
     switch (container) {
@@ -42,94 +26,6 @@ std::optional<double> positive_number(std::string_view text) {
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), number);
     if (ec != std::errc{} || end != text.data() + text.size() || !std::isfinite(number) || number <= 0) return {};
     return number;
-}
-
-Error filesystem_error(std::string_view message, const fs::path& path, std::error_code ec) {
-    return {ErrorCode::IoError, std::string(message) + " '" + path.string() + "': " + ec.message()};
-}
-
-Status check_target(const fs::path& input, const fs::path& output, bool overwrite) {
-    std::error_code ec;
-    const auto input_key = fs::weakly_canonical(input, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot resolve input", input, ec));
-    const auto output_key = fs::weakly_canonical(output, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot resolve output", output, ec));
-    const auto target = fs::symlink_status(output, ec);
-    if (ec && target.type() != fs::file_type::not_found) {
-        return std::unexpected(filesystem_error("Cannot inspect output", output, ec));
-    }
-    const bool target_exists = fs::exists(target);
-    const bool equivalent = fs::exists(output, ec) && fs::equivalent(input, output, ec);
-    if (ec && ec != std::errc::no_such_file_or_directory) {
-        return std::unexpected(filesystem_error("Cannot compare output and input", output, ec));
-    }
-    if (equivalent || input_key == output_key) {
-        return make_error(ErrorCode::PathCollision, "Refusing to overwrite input file: " + output.string());
-    }
-    if (target_exists && !overwrite) {
-        return make_error(ErrorCode::TargetExists, "Destination file already exists: " + output.string());
-    }
-    if (target_exists && !fs::is_regular_file(target)) {
-        return make_error(ErrorCode::IoError, "Destination is not a regular file: " + output.string());
-    }
-    return {};
-}
-
-struct StagingDirectory {
-    fs::path path;
-
-    ~StagingDirectory() {
-        if (path.empty()) return;
-        std::error_code ec;
-        fs::remove_all(path, ec);
-    }
-};
-
-struct PathLess {
-    bool operator()(const fs::path& left, const fs::path& right) const {
-#ifdef _WIN32
-        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
-#else
-        return left < right;
-#endif
-    }
-};
-
-Status create_stage(const fs::path& parent, StagingDirectory& staging) {
-    std::error_code ec;
-    fs::create_directories(parent, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot create output directory", parent, ec));
-    std::random_device random;
-    for (int i = 0; i < 16; ++i) {
-        const auto candidate = parent / (".clipforge-video-" + std::to_string(random()));
-        if (fs::create_directory(candidate, ec)) {
-            staging.path = candidate;
-            return {};
-        }
-        if (ec && ec != std::errc::file_exists) {
-            return std::unexpected(filesystem_error("Cannot create temporary directory", candidate, ec));
-        }
-    }
-    return make_error(ErrorCode::IoError, "Cannot reserve a temporary video directory.");
-}
-
-Status publish(const fs::path& staged, const fs::path& output, bool overwrite) {
-    std::error_code ec;
-#ifdef _WIN32
-    if (MoveFileExW(staged.c_str(), output.c_str(), overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) return {};
-    ec = {static_cast<int>(GetLastError()), std::system_category()};
-#else
-    if (overwrite) {
-        fs::rename(staged, output, ec);
-    } else {
-        fs::create_hard_link(staged, output, ec);
-    }
-    if (!ec) return {};
-#endif
-    if (!overwrite && ec == std::errc::file_exists) {
-        return make_error(ErrorCode::TargetExists, "Destination file already exists: " + output.string());
-    }
-    return std::unexpected(filesystem_error("Cannot finalize video", output, ec));
 }
 
 struct Programs {
@@ -277,7 +173,7 @@ Status convert_video(const fs::path& input_path, const fs::path& output_path,
     });
     if (!probe) return probe;
     StagingDirectory staging;
-    const auto staged = create_stage(output.parent_path(), staging);
+    const auto staged = create_stage(output.parent_path(), staging, ".clipforge-video-");
     if (!staged) return staged;
     const auto temporary = staging.path / "output";
     const auto args = detail::video_arguments(input, temporary, *container, options, duration);
@@ -296,53 +192,11 @@ Status convert_video(const fs::path& input_path, const fs::path& output_path,
 Result<std::vector<VideoBatchItem>> convert_video_batch(const VideoBatchRequest& request) {
     const auto valid = check_options(request.container, request.options);
     if (!valid) return std::unexpected(valid.error());
-    if (request.input_dir.empty() || request.output_dir.empty()) {
-        return make_error(ErrorCode::InvalidParameter, "Video batch requires input and output directories.");
-    }
-    std::error_code ec;
-    const auto root = fs::canonical(request.input_dir, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot resolve input directory", request.input_dir, ec));
-    const auto absolute_output = fs::absolute(request.output_dir, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot resolve output directory", request.output_dir, ec));
-    const auto destination = fs::weakly_canonical(absolute_output, ec);
-    if (ec) return std::unexpected(filesystem_error("Cannot resolve output directory", request.output_dir, ec));
-    if (root == destination || (fs::exists(destination, ec) && fs::equivalent(root, destination, ec))) {
-        return make_error(ErrorCode::PathCollision, "Batch output directory must be distinct from input.");
-    }
-    if (ec) return std::unexpected(filesystem_error("Cannot inspect directory", destination, ec));
-    std::vector<fs::path> files;
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_directory(ec)) {
-            if (!request.recursive || it->path() == destination) it.disable_recursion_pending();
-        } else if (!ec && it->is_regular_file(ec) && is_video_file(it->path())) {
-            files.push_back(it->path());
-        }
-    }
-    if (ec) return std::unexpected(filesystem_error("Cannot list video inputs", root, ec));
-    std::ranges::sort(files);
-    std::vector<VideoBatchItem> items;
-    std::set<fs::path, PathLess> sources;
-    for (const auto& input : files) {
-        auto key = fs::canonical(input, ec);
-        if (ec) return std::unexpected(filesystem_error("Cannot resolve batch source", input, ec));
-        sources.insert(std::move(key));
-    }
-    std::set<fs::path, PathLess> targets;
-    for (const auto& input : files) {
-        auto output = destination / input.lexically_relative(root);
-        output.replace_extension(container_extension(request.container));
-        const auto key = fs::weakly_canonical(output, ec);
-        if (ec) return std::unexpected(filesystem_error("Cannot resolve batch target", output, ec));
-        if (sources.contains(key)) {
-            items.push_back({input, output, make_error(ErrorCode::PathCollision, "Output resolves to a video batch source.")});
-        } else if (!targets.insert(key).second) {
-            items.push_back({input, output, make_error(ErrorCode::PathCollision, "Duplicate video batch destination.")});
-        } else {
-            items.push_back({input, output, check_target(input, output, request.options.overwrite_existing)});
-        }
-    }
+    auto items = plan_batch<VideoBatchItem>(request.input_dir, request.output_dir, container_extension(request.container),
+                                          request.recursive, request.options.overwrite_existing, is_video_file);
+    if (!items) return items;
     if (!request.dry_run) {
-        for (auto& item : items) {
+        for (auto& item : *items) {
             if (item.status) item.status = convert_video(item.input, item.output, request.options);
         }
     }

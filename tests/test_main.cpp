@@ -36,6 +36,14 @@ int main(int argc, char* argv[]) {
                 if (filter == "video-ffmpeg") return 77;
             }
         }
+        if (filter == "all" || filter == "image-vips") {
+            if (clipforge::tests::run_image_integration_tests()) {
+                std::cout << "[PASS] libvips formats, resize, metadata, and guarded output\n";
+            } else {
+                std::cout << "[SKIP] vips not found on PATH\n";
+                if (filter == "image-vips") return 77;
+            }
+        }
     } catch (const std::exception& ex) {
         std::cerr << "[FAIL] " << ex.what() << "\n";
         return 1;

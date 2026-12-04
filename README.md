@@ -174,6 +174,36 @@ the selected encoder. If bundling is considered later, prefer an LGPL FFmpeg
 configuration with compatible encoders (e.g. libaom or SVT-AV1 for AV1, and
 libvpx for VP9), and check distribution and patent obligations separately.
 
+### Image Compression and Conversion
+
+Install the [libvips CLI](https://www.libvips.org/) (`libvips-tools` on
+Ubuntu) and put `vips` on `PATH`. Your installation must include the
+optional codecs you want, notably libheif with an AV1 encoder for AVIF.
+
+```text
+clipforge-cli image photo.png --output photo.webp --quality 78 --max-dimension 1600
+clipforge-cli image photo.jpeg --output photo.avif --strip-metadata
+clipforge-cli image-batch ./photos --output-dir ./web --format jpeg --recursive --dry-run
+```
+
+JPEG (progressive) and WebP default to quality 80; AVIF defaults to 55.
+PNG uses lossless compression and does not accept `--quality`. Conversion
+honors EXIF orientation. `--max-dimension` preserves the aspect ratio and never
+upscales. The default is to strip metadata, including GPS/EXIF and embedded
+color profiles; use `--keep-metadata` to retain what the destination encoder
+supports. This is a still-image pipeline; only the first page/frame is used
+for multi-page or animated sources. Converting to JPEG discards transparency.
+
+Batch defaults to WebP. As with video, `--recursive` preserves the input tree,
+`--dry-run` lists output plans without writing, and `--overwrite` is required
+to replace an existing destination. Images use the same guarded, atomic
+publication as video.
+
+**Licensing:** libvips is LGPL-2.1-or-later. ClipForge runs the separately
+installed CLI as a subprocess; it does not link or distribute libvips or its
+codecs. Optional codec dependencies have their own licenses and distribution
+terms (for example, libheif is LGPL-3.0-or-later).
+
 ### ⚡ Dual DSP Backend: C++23 ↔ NASM SSE2 🥊
 | Kernel | C++23 reference | NASM Win64 SSE2 |
 |---|---|---|
