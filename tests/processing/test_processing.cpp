@@ -110,17 +110,21 @@ void check_spectral_denoise(audio::WavFormatInfo format) {
         for (std::size_t i = 0; i < frames; ++i) {
             const auto j = i * channels + channel;
             const auto within = i % rate;
+            const double reference = clean[j];
+            const double input = noisy[j];
+            const double wet = strong.samples()[j];
             if (within >= 3 * rate / 10 && within < 8 * rate / 10) {
-                const double before = noisy[j] - clean[j];
-                const double after = strong.samples()[j] - clean[j];
+                const double before = input - reference;
+                const double after = wet - reference;
                 before_error += before * before;
                 after_error += after * after;
-                signal_power += clean[j] * clean[j];
-                signal_dot += strong.samples()[j] * clean[j];
+                signal_power += reference * reference;
+                signal_dot += wet * reference;
             } else if (within < rate / 5) {
-                before_quiet += noisy[j] * noisy[j];
-                mild_quiet += mild.samples()[j] * mild.samples()[j];
-                strong_quiet += strong.samples()[j] * strong.samples()[j];
+                const double mixed = mild.samples()[j];
+                before_quiet += input * input;
+                mild_quiet += mixed * mixed;
+                strong_quiet += wet * wet;
             }
         }
         CF_REQUIRE(10.0 * std::log10(before_error / after_error) > 4.0);
