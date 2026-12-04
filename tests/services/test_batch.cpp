@@ -2,10 +2,12 @@
 #include "clipforge/audio/wav_reader.hpp"
 #include "clipforge/services/engine_facade.hpp"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <latch>
+#include <numbers>
 #include <string>
 #include <thread>
 #include <vector>
@@ -396,6 +398,47 @@ void run_batch_tests() {
         CF_REQUIRE(res->records[0].output_duration_sec >= 0.10);
         CF_REQUIRE(res->records[0].output_duration_sec <= 0.12);
 
+        std::filesystem::remove_all(base, ec);
+    }
+
+    // Loudness normalization reports levels for the audio after trimming.
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_loudness";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        std::filesystem::create_directories(base / "in", ec);
+        auto format = mono_fmt();
+        format.sample_rate = 48000;
+        format.byte_rate = format.sample_rate * format.block_align;
+        std::vector<float> samples(2 * format.sample_rate, 0.0f);
+        for (std::size_t f = format.sample_rate / 2; f < format.sample_rate * 3 / 2; ++f) {
+            samples[f] = static_cast<float>(0.1 * std::numbers::sqrt2 * std::cos(
+                2.0 * std::numbers::pi * 1000.0 * f / format.sample_rate));
+        }
+        CF_REQUIRE(audio::WavWriter::write_file(base / "in" / "tone.wav", {format, std::move(samples)}).has_value());
+
+        auto req = make_request(base / "in", base / "out");
+        req.operation = BatchOperation::NormalizeAndTrim;
+        req.trim_options.tail_pad_ms = 0.0;
+        req.normalize_options.target_lufs = -16.0;
+        req.csv_report_path = base / "report.csv";
+        const auto res = EngineFacade::run_batch(req);
+        CF_REQUIRE(res.has_value());
+        CF_REQUIRE(res->succeeded_count == 1);
+        CF_REQUIRE(res->records[0].loudness_normalization.has_value());
+        CF_REQUIRE_NEAR(res->records[0].loudness_normalization->input_lufs, -20.0, 0.1);
+        CF_REQUIRE_NEAR(res->records[0].loudness_normalization->output_lufs, -16.0, 0.01);
+        CF_REQUIRE_NEAR(res->records[0].output_duration_sec, 1.0, 0.001);
+
+        std::ifstream csv(*req.csv_report_path);
+        std::string header;
+        std::getline(csv, header);
+        CF_REQUIRE(header.ends_with("pre_normalize_lufs,output_lufs,pre_normalize_dbtp,output_dbtp"));
+        std::string row;
+        std::getline(csv, row);
+        CF_REQUIRE(row.find(",-16.000000,") != std::string::npos);
+
+        csv.close();
         std::filesystem::remove_all(base, ec);
     }
 }

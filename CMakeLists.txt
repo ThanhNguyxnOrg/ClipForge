@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.25)
 project(ClipForge
     VERSION 0.2.2
     DESCRIPTION "Offline audio inspection and batch-processing toolkit"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 set(CMAKE_CXX_STANDARD 23)
@@ -37,6 +37,7 @@ set(CLIPFORGE_CORE_SOURCES
     src/audio/wav_reader.cpp
     src/audio/wav_writer.cpp
     src/processing/analyzer.cpp
+    src/processing/loudness.cpp
     src/processing/normalizer.cpp
     src/processing/silence_trimmer.cpp
     src/services/engine_facade.cpp
@@ -47,6 +48,13 @@ if(CLIPFORGE_HAS_NASM_X64)
 endif()
 
 add_library(clipforge_core STATIC ${CLIPFORGE_CORE_SOURCES})
+add_library(clipforge_ebur128 STATIC third_party/libebur128/ebur128.c)
+target_include_directories(clipforge_ebur128 PUBLIC third_party/libebur128)
+set_target_properties(clipforge_ebur128 PROPERTIES C_STANDARD 11)
+if(MSVC)
+    target_compile_definitions(clipforge_ebur128 PRIVATE _USE_MATH_DEFINES)
+endif()
+target_link_libraries(clipforge_core PRIVATE clipforge_ebur128)
 target_include_directories(clipforge_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

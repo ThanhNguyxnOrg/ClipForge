@@ -68,12 +68,16 @@
 `clipforge-cli analyze input.wav`
 - ⏱️ Duration, 🔢 sample rate, 🔊 channels, 💽 format & bit depth
 - 📈 Peak (linear + dBFS), 📉 RMS (dBFS), 🚨 clipped-sample count
+- Integrated loudness (LUFS) and four-times-oversampled true peak (dBTP) for mono and stereo WAVs
 - 🤫 Leading / trailing silence in seconds (frame-accurate)
 
-### 🎚️ Peak Normalization 🎯
+### 🎚️ Peak and Loudness Normalization
 `normalize --target-dbfs -1.0`
-- 🧮 Gain = target / input-peak with ceiling clamp (no overshoot)
-- 🤐 Silent-input guard — never divides by zero
+- Peak mode remains the default: it adjusts the highest sample toward the target dBFS.
+- Use `--loudness` for the default −16 LUFS target, or `--target-lufs` for a custom target (for example −14 for music or −23 for EBU R128).
+- Loudness mode measures ITU-R BS.1770 integrated loudness (K-weighting and absolute/relative gating), then applies a look-ahead true-peak limiter at −1 dBTP by default. Set `--true-peak-dbtp` to change the ceiling.
+- Both modes cap positive gain at +20 dB by default; override with `--max-gain-db`. The cap or limiter can leave the output below the requested target.
+- LUFS is reported as `-inf` for inputs below the loudness gate, shorter than 400 ms, or below 8 kHz. Loudness mode does not boost these inputs, but still limits peaks.
 
 ### ✂️ Adaptive Silence Trimming
 `trim --threshold-dbfs -45 --head-ms 0 --tail-ms 100`
@@ -89,6 +93,7 @@
 - 👀 `--dry-run` for safe previews
 - 🚧 Collision detection (input == output, duplicate targets, existing files)
 - 📊 Machine-readable **CSV** report + progress callback + cooperative cancel token (surfaced in the Qt slice-1 app 🖥️)
+- Loudness-mode batch reports append LUFS and dBTP before normalization (after trim when enabled) and after limiting; unavailable values are blank.
 
 ### ⚡ Dual DSP Backend: C++23 ↔ NASM SSE2 🥊
 | Kernel | C++23 reference | NASM Win64 SSE2 |
@@ -150,6 +155,12 @@ clipforge-cli.exe analyze input.wav [--backend auto|cpp|asm]
 
 # 🎚️ Normalize to -1.0 dBFS peak
 clipforge-cli.exe normalize input.wav --target-dbfs -1.0 --output output.wav [--backend auto|cpp|asm]
+
+# Normalize spoken audio to -16 LUFS with a -1 dBTP ceiling
+clipforge-cli.exe normalize input.wav --loudness --true-peak-dbtp -1 --output output.wav
+
+# Normalize a batch to -14 LUFS and limit boosts to 15 dB
+clipforge-cli.exe batch "D:\Recordings" --operation normalize --target-lufs -14 --max-gain-db 15 --output-dir "D:\Processed"
 
 # ✂️ Trim with a minimum activity threshold of -45 dBFS and 100 ms tail padding
 clipforge-cli.exe trim input.wav --threshold-dbfs -45 --tail-ms 100 --head-ms 0 --min-audio-ms 0 --output trimmed.wav

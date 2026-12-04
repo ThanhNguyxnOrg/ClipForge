@@ -29,7 +29,8 @@ Usage:
   clipforge-cli analyze <input.wav> [--backend auto|cpp|asm]
 
   clipforge-cli normalize <input.wav> \
-      --target-dbfs <float> \
+      [--target-dbfs <float> | --loudness | --target-lufs <float>] \
+      [--true-peak-dbtp <float>] [--max-gain-db <float>] \
       --output <output.wav> \
       [--backend auto|cpp|asm]
 
@@ -44,7 +45,8 @@ Usage:
   clipforge-cli batch <input_dir> \
       --operation normalize|trim|both \
       --output-dir <output_dir> \
-      [--target-dbfs <float>] \
+      [--target-dbfs <float> | --loudness | --target-lufs <float>] \
+      [--true-peak-dbtp <float>] [--max-gain-db <float>] \
       [--threshold-dbfs <float>] \
       [--tail-ms <float>] \
       [--legacy-peak] \
@@ -57,6 +59,10 @@ Usage:
 Options:
   --help, -h         Show this help message and exit.
   --legacy-peak      Use sample-peak trim detection instead of adaptive RMS.
+  --loudness         Normalize to -16 LUFS unless --target-lufs is specified.
+  --target-lufs      Select loudness normalization with a custom target.
+  --true-peak-dbtp   Loudness-mode limiter ceiling (default: -1 dBTP).
+  --max-gain-db      Maximum boost in either normalize mode (default: 20 dB).
 )";
 }
 
@@ -81,14 +87,66 @@ Options:
     return std::nullopt;
 }
 
-std::string format_dbfs(double dbfs) {
-    if (!std::isfinite(dbfs)) {
-        return "-inf dBFS";
+std::string format_level(double level, std::string_view unit) {
+    if (!std::isfinite(level)) {
+        return "-inf " + std::string(unit);
     }
     std::ostringstream oss;
-    oss << std::fixed << std::setprecision(2) << dbfs << " dBFS";
+    oss << std::fixed << std::setprecision(2) << level << ' ' << unit;
     return oss.str();
 }
+
+struct NormalizeFlags {
+    bool peak_target = false;
+    bool true_peak_ceiling = false;
+
+    static bool recognizes(std::string_view arg) {
+        return arg == "--loudness" || arg == "--target-lufs" || arg == "--true-peak-dbtp" ||
+            arg == "--target-dbfs" || arg == "--max-gain-db";
+    }
+
+    bool parse(
+        const std::vector<std::string_view>& args, std::size_t& i,
+        clipforge::processing::NormalizeOptions& options
+    ) {
+        const auto arg = args[i];
+        if (arg == "--loudness") {
+            if (!options.target_lufs) {
+                options.target_lufs = -16.0;
+            }
+            return true;
+        }
+        const auto value = i + 1 < args.size() ? parse_double(args[++i]) : std::nullopt;
+        if (!value) {
+            std::cerr << "Error: Invalid or missing numeric value for " << arg << ".\n";
+            return false;
+        }
+        if (arg == "--target-lufs") {
+            options.target_lufs = *value;
+        } else if (arg == "--target-dbfs") {
+            peak_target = true;
+            options.target_dbfs = static_cast<float>(*value);
+        } else if (arg == "--true-peak-dbtp") {
+            true_peak_ceiling = true;
+            options.true_peak_dbtp = *value;
+        } else if (arg == "--max-gain-db") {
+            options.max_gain_db = *value;
+        }
+        return true;
+    }
+
+    bool compatible(const clipforge::processing::NormalizeOptions& options) const {
+        if (options.target_lufs && peak_target) {
+            std::cerr << "Error: --target-dbfs cannot be combined with --loudness or --target-lufs.\n";
+            return false;
+        }
+        if (!options.target_lufs && true_peak_ceiling) {
+            std::cerr << "Error: --true-peak-dbtp requires --loudness or --target-lufs.\n";
+            return false;
+        }
+        return true;
+    }
+};
 
 int cmd_analyze(const std::vector<std::string_view>& args) {
     if (args.empty()) {
@@ -130,8 +188,10 @@ int cmd_analyze(const std::vector<std::string_view>& args) {
               << "Frames:             " << r.total_frames << "\n"
               << "Duration:           " << r.duration_seconds << " s\n"
               << "Peak Linear:        " << r.peak_linear << "\n"
-              << "Peak Level:         " << format_dbfs(r.peak_dbfs) << "\n"
-              << "RMS Level:          " << format_dbfs(r.rms_dbfs) << "\n"
+              << "Peak Level:         " << format_level(r.peak_dbfs, "dBFS") << "\n"
+              << "RMS Level:          " << format_level(r.rms_dbfs, "dBFS") << "\n"
+              << "Integrated Loudness:" << ' ' << format_level(r.integrated_lufs, "LUFS") << "\n"
+              << "True Peak:          " << format_level(r.true_peak_dbtp, "dBTP") << "\n"
               << "Clipped Samples:    " << r.clipped_sample_count << "\n"
               << "Leading Silence:    " << r.leading_silence_seconds << " s\n"
               << "Trailing Silence:   " << r.trailing_silence_seconds << " s\n"
@@ -148,15 +208,13 @@ int cmd_normalize(const std::vector<std::string_view>& args) {
     std::filesystem::path input_path(args[0]);
     std::filesystem::path output_path;
     clipforge::processing::NormalizeOptions opts{};
+    NormalizeFlags flags;
 
     for (std::size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "--target-dbfs" && i + 1 < args.size()) {
-            auto v = parse_double(args[++i]);
-            if (!v) {
-                std::cerr << "Error: Invalid numeric value for --target-dbfs.\n";
+        if (NormalizeFlags::recognizes(args[i])) {
+            if (!flags.parse(args, i, opts)) {
                 return kExitUsageError;
             }
-            opts.target_dbfs = static_cast<float>(*v);
         } else if (args[i] == "--output" && i + 1 < args.size()) {
             output_path = std::filesystem::path(args[++i]);
         } else if (args[i] == "--backend" && i + 1 < args.size()) {
@@ -172,6 +230,9 @@ int cmd_normalize(const std::vector<std::string_view>& args) {
         }
     }
 
+    if (!flags.compatible(opts)) {
+        return kExitUsageError;
+    }
     if (output_path.empty()) {
         std::cerr << "Error: --output <output.wav> is required for normalize.\n";
         return kExitUsageError;
@@ -187,9 +248,17 @@ int cmd_normalize(const std::vector<std::string_view>& args) {
     std::cout << std::fixed << std::setprecision(4)
               << "Normalized '" << input_path.string() << "' -> '" << output_path.string() << "'\n"
               << "  Input Peak:     " << res->input_peak_linear << "\n"
-              << "  Output Peak:    " << res->output_peak_linear << "\n"
-              << "  Applied Gain:   " << res->applied_gain_db << " dB\n"
-              << "  Backend Used:   " << clipforge::dsp::to_string(res->active_backend) << "\n";
+              << "  Output Peak:    " << res->output_peak_linear << "\n";
+    if (opts.target_lufs) {
+        std::cout << "  Input Loudness:  " << format_level(res->input_lufs, "LUFS") << "\n"
+                  << "  Output Loudness: " << format_level(res->output_lufs, "LUFS") << "\n"
+                  << "  Input True Peak: " << format_level(res->input_true_peak_dbtp, "dBTP") << "\n"
+                  << "  Output True Peak:" << ' ' << format_level(res->output_true_peak_dbtp, "dBTP") << "\n"
+                  << "  Pre-limiter Gain: " << res->applied_gain_db << " dB\n";
+    } else {
+        std::cout << "  Applied Gain:   " << res->applied_gain_db << " dB\n";
+    }
+    std::cout << "  Backend Used:   " << clipforge::dsp::to_string(res->active_backend) << "\n";
     return kExitOk;
 }
 
@@ -269,6 +338,7 @@ int cmd_batch(const std::vector<std::string_view>& args) {
     }
 
     clipforge::services::BatchRequest req{};
+    NormalizeFlags flags;
     req.input_dir = std::filesystem::path(args[0]);
 
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -286,10 +356,10 @@ int cmd_batch(const std::vector<std::string_view>& args) {
             }
         } else if (args[i] == "--output-dir" && i + 1 < args.size()) {
             req.output_dir = std::filesystem::path(args[++i]);
-        } else if (args[i] == "--target-dbfs" && i + 1 < args.size()) {
-            auto v = parse_double(args[++i]);
-            if (!v) return kExitUsageError;
-            req.normalize_options.target_dbfs = static_cast<float>(*v);
+        } else if (NormalizeFlags::recognizes(args[i])) {
+            if (!flags.parse(args, i, req.normalize_options)) {
+                return kExitUsageError;
+            }
         } else if (args[i] == "--threshold-dbfs" && i + 1 < args.size()) {
             auto v = parse_double(args[++i]);
             if (!v) return kExitUsageError;
@@ -323,6 +393,9 @@ int cmd_batch(const std::vector<std::string_view>& args) {
         }
     }
 
+    if (!flags.compatible(req.normalize_options)) {
+        return kExitUsageError;
+    }
     if (req.output_dir.empty()) {
         std::cerr << "Error: --output-dir <output_dir> is required for batch.\n";
         return kExitUsageError;
