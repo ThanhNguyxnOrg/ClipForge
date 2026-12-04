@@ -10,6 +10,12 @@
 #include <set>
 #include <sstream>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace clipforge::services {
 
 namespace {
@@ -478,26 +484,31 @@ Status EngineFacade::write_batch_csv(
     ec.clear();
 
     static std::atomic<std::uint64_t> temp_counter{0};
-    auto make_temp_path = [&csv_path]() {
-        const auto seq = temp_counter.fetch_add(1, std::memory_order_relaxed);
-        std::filesystem::path candidate = csv_path;
-        candidate += ".clipforge." + std::to_string(seq) + ".tmp";
-        return candidate;
-    };
-
-    std::filesystem::path temp_path = make_temp_path();
-    while (path_exists_or_is_symlink(temp_path, ec)) {
-        temp_path = make_temp_path();
-    }
-    ec.clear();
+#ifdef _WIN32
+    const auto pid = _getpid();
+#else
+    const auto pid = getpid();
+#endif
+    const auto temp_suffix = ".clipforge." + std::to_string(pid) + ".";
+    std::filesystem::path temp_path;
 
     {
-        std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            return make_error(
-                ErrorCode::IoError,
-                "Failed to open temporary CSV report file: " + temp_path.string()
-            );
+        std::ofstream out;
+        while (true) {
+            const auto seq = temp_counter.fetch_add(1, std::memory_order_relaxed);
+            temp_path = csv_path;
+            temp_path += temp_suffix + std::to_string(seq) + ".tmp";
+            out.open(temp_path, std::ios::binary | std::ios::noreplace);
+            if (out) {
+                break;
+            }
+            if (!path_exists_or_is_symlink(temp_path, ec)) {
+                return make_error(
+                    ErrorCode::IoError,
+                    "Failed to open temporary CSV report file: " + temp_path.string()
+                );
+            }
+            out.clear();
         }
 
         out << "input_path,output_path,succeeded,dry_run,input_duration_sec,output_duration_sec,"
@@ -516,9 +527,8 @@ Status EngineFacade::write_batch_csv(
                 << escape_csv(rec.status_message) << '\n';
         }
 
-        out.flush();
+        out.close();
         if (!out) {
-            out.close();
             std::error_code rm_ec;
             std::filesystem::remove(temp_path, rm_ec);
             return make_error(
@@ -544,45 +554,18 @@ Status EngineFacade::write_batch_csv(
 
     // Atomically create the destination without clobbering an existing file.
     std::filesystem::create_hard_link(temp_path, csv_path, ec);
+    std::error_code rm_ec;
+    std::filesystem::remove(temp_path, rm_ec);
     if (!ec) {
-        std::error_code rm_ec;
-        std::filesystem::remove(temp_path, rm_ec);
         return {};
     }
     if (ec == std::errc::file_exists) {
-        std::error_code rm_ec;
-        std::filesystem::remove(temp_path, rm_ec);
         return make_error(
             ErrorCode::TargetExists,
             "CSV report path already exists (overwrite disabled): " + csv_path.string()
         );
     }
 
-    // Fallback for filesystems that do not support hard links.
-    if (ec == std::errc::operation_not_supported ||
-        ec == std::errc::function_not_supported ||
-        ec == std::errc::not_supported ||
-        ec == std::errc::cross_device_link ||
-        ec == std::errc::operation_not_permitted ||
-        ec == std::errc::permission_denied) {
-        std::error_code exists_ec;
-        if (path_exists_or_is_symlink(csv_path, exists_ec)) {
-            std::error_code rm_ec;
-            std::filesystem::remove(temp_path, rm_ec);
-            return make_error(
-                ErrorCode::TargetExists,
-                "CSV report path already exists (overwrite disabled): " + csv_path.string()
-            );
-        }
-        ec.clear();
-        std::filesystem::rename(temp_path, csv_path, ec);
-        if (!ec) {
-            return {};
-        }
-    }
-
-    std::error_code rm_ec;
-    std::filesystem::remove(temp_path, rm_ec);
     return make_error(
         ErrorCode::IoError,
         "Failed to finalize CSV report '" + csv_path.string() + "': " + ec.message()

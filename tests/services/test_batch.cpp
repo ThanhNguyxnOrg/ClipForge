@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <latch>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace clipforge::tests {
@@ -317,6 +319,56 @@ void run_batch_tests() {
             CF_REQUIRE(entry.path().extension() != ".tmp");
         }
 
+        std::filesystem::remove_all(base, ec);
+    }
+
+    {
+        const auto base = std::filesystem::temp_directory_path() / "clipforge_test_batch_report_race";
+        std::error_code ec;
+        std::filesystem::remove_all(base, ec);
+        CF_REQUIRE(std::filesystem::create_directory(base, ec));
+        const auto report_path = base / "report.csv";
+        BatchSummary first_summary{};
+        first_summary.records.resize(100);
+        for (auto& record : first_summary.records) {
+            record.status_message = "first";
+        }
+        auto second_summary = first_summary;
+        for (auto& record : second_summary.records) {
+            record.status_message = "second";
+        }
+
+        std::latch start(2);
+        Status first_status;
+        Status second_status;
+        auto publish = [&](const BatchSummary& summary, Status& status) {
+            start.arrive_and_wait();
+            status = EngineFacade::write_batch_csv(report_path, summary);
+        };
+        std::jthread first([&] { publish(first_summary, first_status); });
+        std::jthread second([&] { publish(second_summary, second_status); });
+        first.join();
+        second.join();
+
+        CF_REQUIRE(first_status.has_value() != second_status.has_value());
+        const auto& loser = first_status ? second_status : first_status;
+        CF_REQUIRE(loser.error().code == ErrorCode::TargetExists);
+
+        std::ifstream csv(report_path);
+        std::string row;
+        CF_REQUIRE(static_cast<bool>(std::getline(csv, row)));
+        CF_REQUIRE(row.starts_with("input_path,"));
+        const std::string suffix = first_status ? ",first" : ",second";
+        for (std::size_t i = 0; i < first_summary.records.size(); ++i) {
+            CF_REQUIRE(static_cast<bool>(std::getline(csv, row)));
+            CF_REQUIRE(row.ends_with(suffix));
+        }
+        CF_REQUIRE(!std::getline(csv, row));
+        csv.close();
+
+        for (const auto& entry : std::filesystem::directory_iterator(base)) {
+            CF_REQUIRE(entry.path() == report_path);
+        }
         std::filesystem::remove_all(base, ec);
     }
 }
