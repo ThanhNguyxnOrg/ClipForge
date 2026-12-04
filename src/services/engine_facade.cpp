@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -386,6 +387,9 @@ Result<BatchSummary> EngineFacade::run_batch(
                 summary.records.push_back(std::move(record));
                 continue;
             }
+            if (norm_opts.target_lufs) {
+                record.loudness_normalization = *norm_res;
+            }
         }
 
         record.output_duration_sec = working_buf.duration_seconds();
@@ -512,7 +516,8 @@ Status EngineFacade::write_batch_csv(
         }
 
         out << "input_path,output_path,succeeded,dry_run,input_duration_sec,output_duration_sec,"
-               "input_peak_linear,output_peak_linear,status_message\n";
+               "input_peak_linear,output_peak_linear,status_message,"
+               "pre_normalize_lufs,output_lufs,pre_normalize_dbtp,output_dbtp\n";
         out << std::fixed << std::setprecision(6);
 
         for (const auto& rec : summary.records) {
@@ -524,7 +529,19 @@ Status EngineFacade::write_batch_csv(
                 << rec.output_duration_sec << ','
                 << rec.input_peak_linear << ','
                 << rec.output_peak_linear << ','
-                << escape_csv(rec.status_message) << '\n';
+                << escape_csv(rec.status_message);
+            if (const auto& loudness = rec.loudness_normalization) {
+                for (double level : {loudness->input_lufs, loudness->output_lufs,
+                                     loudness->input_true_peak_dbtp, loudness->output_true_peak_dbtp}) {
+                    out << ',';
+                    if (std::isfinite(level)) {
+                        out << level;
+                    }
+                }
+            } else {
+                out << ",,,,";
+            }
+            out << '\n';
         }
 
         out.close();

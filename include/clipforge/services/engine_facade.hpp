@@ -63,6 +63,7 @@ struct BatchItemRecord {
     float input_peak_linear = 0.0f;
     float output_peak_linear = 0.0f;
     std::string status_message;
+    std::optional<processing::NormalizeResult> loudness_normalization;
 };
 
 struct BatchSummary {

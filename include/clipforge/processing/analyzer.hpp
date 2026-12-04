@@ -28,6 +28,8 @@ struct AudioAnalysisReport {
     double peak_dbfs = -HUGE_VAL;
     double rms_linear = 0.0;
     double rms_dbfs = -HUGE_VAL;
+    double integrated_lufs = -HUGE_VAL;
+    double true_peak_dbtp = -HUGE_VAL;
 
     std::uint64_t clipped_sample_count = 0;
     double leading_silence_seconds = 0.0;

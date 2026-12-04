@@ -1,4 +1,5 @@
 #include "clipforge/processing/analyzer.hpp"
+#include "loudness.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +74,13 @@ Result<AudioAnalysisReport> Analyzer::analyze(
     if (report.rms_linear > 0.0) {
         report.rms_dbfs = 20.0 * std::log10(report.rms_linear);
     }
+
+    const auto lufs = detail::integrated_loudness(buffer);
+    if (!lufs.has_value()) {
+        return std::unexpected(lufs.error());
+    }
+    report.integrated_lufs = *lufs;
+    report.true_peak_dbtp = 20.0 * std::log10(detail::true_peak(buffer));
 
     const float silence_linear =
         static_cast<float>(std::pow(10.0, static_cast<double>(options.silence_threshold_dbfs) / 20.0));

@@ -23,12 +23,13 @@ Manual equivalent:
 
 ```powershell
 New-Item -ItemType Directory -Force build/vscode | Out-Null
-C:\msys64\ucrt64\bin\g++.exe -std=c++23 -DCLIPFORGE_HAS_NASM_X64=0 -Iinclude `
+C:\msys64\ucrt64\bin\g++.exe -std=c++23 -DCLIPFORGE_HAS_NASM_X64=0 -Iinclude -Ithird_party/libebur128 `
+  third_party/libebur128/ebur128.c `
   src/dsp/cpp/kernels_cpp.cpp src/dsp/dispatch.cpp `
   src/audio/wav_reader.cpp src/audio/wav_writer.cpp `
-  src/processing/analyzer.cpp src/processing/normalizer.cpp src/processing/silence_trimmer.cpp `
+  src/processing/analyzer.cpp src/processing/loudness.cpp src/processing/normalizer.cpp src/processing/silence_trimmer.cpp `
   src/services/engine_facade.cpp `
-  tests/test_main.cpp tests/audio/test_wav_io.cpp tests/processing/test_processing.cpp tests/dsp/test_dsp_differential.cpp `
+  tests/test_main.cpp tests/audio/test_wav_io.cpp tests/processing/test_processing.cpp tests/dsp/test_dsp_differential.cpp tests/services/test_batch.cpp `
   -o build/vscode/clipforge-tests.exe
 .\build\vscode\clipforge-tests.exe all
 ```

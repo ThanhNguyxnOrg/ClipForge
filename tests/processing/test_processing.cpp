@@ -11,6 +11,32 @@
 
 namespace clipforge::tests {
 
+namespace {
+
+audio::AudioBuffer sine(
+    std::uint16_t channels, std::uint32_t rate, double frequency, double peak, std::size_t frames
+) {
+    audio::WavFormatInfo format{};
+    format.sample_format = audio::SampleFormat::Float32;
+    format.num_channels = channels;
+    format.sample_rate = rate;
+    format.bits_per_sample = 32;
+    format.block_align = 4 * channels;
+    format.byte_rate = rate * format.block_align;
+
+    std::vector<float> samples(frames * channels);
+    for (std::size_t f = 0; f < frames; ++f) {
+        const auto sample = static_cast<float>(peak * std::sin(
+            std::numbers::pi * (2.0 * frequency * f / rate + 0.25)));
+        for (std::size_t c = 0; c < channels; ++c) {
+            samples[f * channels + c] = sample;
+        }
+    }
+    return {format, std::move(samples)};
+}
+
+} // namespace
+
 void run_processing_tests() {
     using namespace clipforge;
     using namespace clipforge::audio;
@@ -282,6 +308,105 @@ void run_processing_tests() {
             CF_REQUIRE(res.has_value());
             CF_REQUIRE(res->all_silent);
         }
+    }
+
+    // 12. The BS.1770 reference level is consistent across common sample rates and channels.
+    {
+        for (std::uint32_t rate : {44100u, 48000u, 96000u}) {
+            const auto mono = Analyzer::analyze(sine(1, rate, 1000.0, 0.1 * std::numbers::sqrt2, rate));
+            const auto stereo = Analyzer::analyze(sine(2, rate, 1000.0, 0.1 * std::numbers::sqrt2, rate));
+            CF_REQUIRE(mono.has_value());
+            CF_REQUIRE(stereo.has_value());
+            CF_REQUIRE_NEAR(mono->integrated_lufs, -20.0, 0.1);
+            CF_REQUIRE_NEAR(stereo->integrated_lufs - mono->integrated_lufs, 3.0103, 0.001);
+            CF_REQUIRE_NEAR(mono->rms_dbfs, -20.0, 0.01);
+            CF_REQUIRE_NEAR(mono->true_peak_dbtp, -16.9897, 0.1);
+        }
+    }
+
+    // 13. Both loudness gates reject material that should not set the integrated level.
+    {
+        constexpr std::uint32_t rate = 48000;
+        auto mixed = sine(1, rate, 1000.0, 0.1 * std::numbers::sqrt2, rate * 4);
+        for (std::size_t f = 2 * rate; f < mixed.frame_count(); ++f) {
+            mixed.samples()[f] *= 0.0316227766f;
+        }
+        const auto mixed_report = Analyzer::analyze(mixed);
+        CF_REQUIRE(mixed_report.has_value());
+        CF_REQUIRE_NEAR(mixed_report->integrated_lufs, -20.0, 0.5);
+        const auto quiet = Analyzer::analyze(sine(1, rate, 1000.0, 0.0001, rate));
+        const auto short_clip = Analyzer::analyze(sine(1, rate, 1000.0, 0.1, rate / 4));
+        CF_REQUIRE(quiet.has_value());
+        CF_REQUIRE(short_clip.has_value());
+        CF_REQUIRE(quiet->integrated_lufs == -HUGE_VAL);
+        CF_REQUIRE(short_clip->integrated_lufs == -HUGE_VAL);
+    }
+
+    // 14. The normalization target is reached when no gain cap or limiting is needed.
+    {
+        auto buf = sine(1, 48000, 1000.0, 0.1 * std::numbers::sqrt2, 48000);
+        NormalizeOptions opts{};
+        opts.target_lufs = -16.0;
+        const auto norm = Normalizer::normalize_in_place(buf, opts);
+        CF_REQUIRE(norm.has_value());
+        CF_REQUIRE_NEAR(norm->applied_gain_db, 4.0, 0.1);
+        CF_REQUIRE_NEAR(norm->output_lufs, -16.0, 0.01);
+    }
+
+    // 15. True-peak limiting operates between samples and links channels, even at 192 kHz.
+    {
+        constexpr std::uint32_t rate = 192000;
+        auto buf = sine(2, rate, rate / 4.0, 0.99, rate);
+        for (std::size_t f = 0; f < buf.frame_count(); ++f) {
+            const float envelope = f >= rate / 2 && f < 3 * rate / 4 ? 1.0f : 0.2f;
+            buf.samples()[2 * f] *= envelope;
+            buf.samples()[2 * f + 1] = buf.samples()[2 * f] * 0.5f;
+        }
+        const auto input_report = Analyzer::analyze(buf);
+        CF_REQUIRE(input_report.has_value());
+        CF_REQUIRE(input_report->peak_dbfs < -1.0);
+        CF_REQUIRE(input_report->true_peak_dbtp > -0.5);
+
+        NormalizeOptions opts{};
+        opts.target_lufs = 0.0;
+        opts.max_gain_db = 0.0;
+        const auto norm = Normalizer::normalize_in_place(buf, opts);
+        CF_REQUIRE(norm.has_value());
+        const auto output_report = Analyzer::analyze(buf);
+        CF_REQUIRE(output_report.has_value());
+        CF_REQUIRE(output_report->true_peak_dbtp <= -1.0);
+        CF_REQUIRE(output_report->true_peak_dbtp > -1.3);
+        const double ceiling = std::pow(10.0, -1.0 / 20.0);
+        for (std::size_t f = rate * 5 / 8; f < rate * 5 / 8 + 100; ++f) {
+            CF_REQUIRE(std::hypot(buf.samples()[2 * f], buf.samples()[2 * (f + 1)]) <= ceiling);
+            CF_REQUIRE_NEAR(buf.samples()[2 * f + 1], 0.5 * buf.samples()[2 * f], 1e-7);
+        }
+        CF_REQUIRE(std::abs(buf.samples()[rate - 2]) < 0.135);
+        CF_REQUIRE(std::abs(buf.samples()[rate / 2]) > 0.137);
+    }
+
+    // 16. Quiet signals are never boosted past the configured maximum.
+    {
+        NormalizeOptions opts{};
+        auto peak_input = sine(1, 48000, 1000.0, 0.00031622777, 48000);
+        const auto peak_norm = Normalizer::normalize_in_place(peak_input, opts);
+        CF_REQUIRE(peak_norm.has_value());
+        CF_REQUIRE_NEAR(peak_norm->applied_gain_db, 20.0, 1e-5);
+        CF_REQUIRE_NEAR(peak_norm->output_peak_linear, 0.0031622777, 1e-6);
+
+        opts.target_lufs = -16.0;
+        opts.max_gain_db = 12.0;
+        auto loudness_input = sine(1, 48000, 1000.0, 0.01 * std::numbers::sqrt2, 48000);
+        const auto loudness_norm = Normalizer::normalize_in_place(loudness_input, opts);
+        CF_REQUIRE(loudness_norm.has_value());
+        CF_REQUIRE_NEAR(loudness_norm->applied_gain_db, 12.0, 1e-5);
+        CF_REQUIRE_NEAR(loudness_norm->output_lufs, -28.0, 0.1);
+
+        auto gated_input = sine(1, 48000, 1000.0, 0.0001, 48000);
+        const auto gated_norm = Normalizer::normalize_in_place(gated_input, opts);
+        CF_REQUIRE(gated_norm.has_value());
+        CF_REQUIRE_NEAR(gated_norm->applied_gain_db, 0.0, 1e-5);
+        CF_REQUIRE(gated_norm->input_peak_linear == gated_norm->output_peak_linear);
     }
 }
 
