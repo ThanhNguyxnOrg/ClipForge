@@ -125,6 +125,55 @@ than approximately 50 ms pass through without filtering.
 - 📊 Machine-readable **CSV** report + progress callback + cooperative cancel token (surfaced in the Qt slice-1 app 🖥️)
 - Loudness-mode batch reports append LUFS and dBTP before normalization (after trim when enabled) and after limiting; unavailable values are blank.
 
+### Video Compression and Conversion
+
+Install FFmpeg and FFprobe separately and put them on `PATH`, or use
+`--ffmpeg <path>` to select the executable. ClipForge looks for FFprobe beside
+that executable first, then on `PATH`.
+
+```text
+clipforge-cli video input.mov --output compressed.mp4 --quality balanced
+clipforge-cli video input.mp4 --output web.webm --codec av1 --quality small
+clipforge-cli video input.mp4 --output same-streams.mkv --codec copy --audio copy
+clipforge-cli video input.mov --output compact.mp4 --target-size-mb 25
+clipforge-cli video-batch ./videos --output-dir ./converted --container mkv --recursive --dry-run
+```
+
+MP4 and MKV support H.264, H.265 and AV1 encoding; WebM requires AV1 encoding
+or compatible streams in copy mode. The command maps the first video stream
+(excluding attached pictures) and the first audio stream, if present. By default
+it encodes audio as AAC at 128 kb/s (MP4/MKV) or Opus at 96 kb/s (WebM).
+`--audio copy` keeps the selected audio stream unchanged if the destination
+container accepts it.
+
+| Video codec | FFmpeg encoder | High / Balanced / Small CRF |
+|---|---|---|
+| H.264 (default) | `libx264` | 18 / 23 / 28 |
+| H.265 | `libx265` | 23 / 28 / 33 |
+| AV1 | `libaom-av1` | 29 / 34 / 39 |
+
+`--target-size-mb` is a single-pass bitrate estimate in decimal MB, **not a
+size ceiling**. It reserves the default audio bitrate and 3% container
+overhead; encoders and short clips can deviate from the estimate. It requires
+a known duration and cannot be combined with stream copy or `--quality`.
+Encoding uses 8-bit 4:2:0 and does not tone-map HDR; use stream copy to
+preserve source pixel format when the output container supports the stream.
+
+Single-file conversions print progress during encoding. Batch conversion
+preserves relative directories with `--recursive`; omit `--dry-run` to write
+outputs. Both commands stage output on the destination filesystem and publish
+it only after successful encoding. Overwriting requires `--overwrite`, and
+the source is always protected. On POSIX the no-overwrite publication requires
+a filesystem that supports hard links.
+
+**Licensing:** ClipForge launches FFmpeg and FFprobe as separate processes,
+does not link their libraries, and does not distribute either binary. FFmpeg
+builds may be LGPL or GPL depending on their configuration; builds enabling
+`libx264` or `libx265` include GPL encoders. The installed build must provide
+the selected encoder. If bundling is considered later, prefer an LGPL FFmpeg
+configuration with compatible encoders (e.g. libaom or SVT-AV1 for AV1, and
+libvpx for VP9), and check distribution and patent obligations separately.
+
 ### ⚡ Dual DSP Backend: C++23 ↔ NASM SSE2 🥊
 | Kernel | C++23 reference | NASM Win64 SSE2 |
 |---|---|---|

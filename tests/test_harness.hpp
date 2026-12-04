@@ -40,5 +40,7 @@ void run_wav_io_tests();
 void run_processing_tests();
 void run_dsp_differential_tests();
 void run_batch_tests();
+void run_video_argument_tests();
+bool run_video_integration_tests();
 
 } // namespace clipforge::tests

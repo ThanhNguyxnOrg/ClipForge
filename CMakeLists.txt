@@ -42,6 +42,8 @@ set(CLIPFORGE_CORE_SOURCES
     src/dsp/dispatch.cpp
     src/audio/wav_reader.cpp
     src/audio/wav_writer.cpp
+    src/media/process.cpp
+    src/media/video_converter.cpp
     src/processing/analyzer.cpp
     src/processing/dehum_filter.cpp
     src/processing/loudness.cpp
@@ -102,6 +104,7 @@ if(CLIPFORGE_BUILD_TESTS)
         tests/audio/test_wav_io.cpp
         tests/processing/test_processing.cpp
         tests/dsp/test_dsp_differential.cpp
+        tests/media/test_video.cpp
         tests/services/test_batch.cpp
     )
     target_link_libraries(clipforge-tests PRIVATE clipforge_core)
@@ -110,6 +113,9 @@ if(CLIPFORGE_BUILD_TESTS)
     add_test(NAME clipforge.processing       COMMAND clipforge-tests processing)
     add_test(NAME clipforge.dsp_differential COMMAND clipforge-tests dsp)
     add_test(NAME clipforge.batch            COMMAND clipforge-tests batch)
+    add_test(NAME clipforge.video_arguments  COMMAND clipforge-tests video)
+    add_test(NAME clipforge.video_ffmpeg     COMMAND clipforge-tests video-ffmpeg)
+    set_tests_properties(clipforge.video_ffmpeg PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 if(CLIPFORGE_BUILD_QT_UI)
