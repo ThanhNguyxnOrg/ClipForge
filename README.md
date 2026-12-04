@@ -48,7 +48,7 @@
 | 😩 Problem | ✨ ClipForge Solution |
 |---|---|
 | 🎤 Ten recordings, ten different loudness levels | 🎚️ `normalize --target-dbfs -1.0` — uniform peak, every file |
-| 😴 Dead air at the start/end of every take | ✂️ `trim --threshold-dbfs -45` — frame-accurate silence trimming |
+| 😴 Dead air at the start/end of every take | ✂️ `trim --threshold-dbfs -45` — noise-aware silence trimming |
 | 🔥 Clipping goes unnoticed until publishing | 🔍 `analyze` — peak, RMS, clipped-sample count, silence map |
 | ☁️ Voice data must not leave the machine | 🔒 Fully offline batch processing with CSV audit reports 📊 |
 | 🐌 DSP hot loops need to be fast | ⚡ Dual **C++23 ↔ NASM SSE2** backends, `--backend auto\|cpp\|asm` |
@@ -75,10 +75,12 @@
 - 🧮 Gain = target / input-peak with ceiling clamp (no overshoot)
 - 🤐 Silent-input guard — never divides by zero
 
-### ✂️ Frame-Accurate Silence Trimming
+### ✂️ Adaptive Silence Trimming
 `trim --threshold-dbfs -45 --head-ms 0 --tail-ms 100`
-- 🖼️ Per-frame activity detection (`max(|L|, |R|)`), robust to single-channel-only audio
-- 🛋️ Configurable head/tail padding (`ms`) and minimum-speech guard (`--min-audio-ms`)
+- Measures channel-combined RMS in 10 ms windows. A 125 Hz high-pass removes DC and reduces hum for detection only; retained audio is not filtered.
+- Activity starts above the higher of `--threshold-dbfs` and the 20th-percentile RMS plus 6 dB, and ends 3 dB below that threshold. Activity must last about 40 ms so isolated clicks do not set trim boundaries.
+- Head and tail padding apply after detection. `--min-audio-ms` can raise the minimum sustained duration for `trim`.
+- Use `--legacy-peak` on `trim` or `batch` for the original sample-peak behavior, including exact boundaries and the original minimum-span check. This is useful for very short clips, low-frequency material, or steady signals with no quiet interval to estimate the noise floor.
 - 🍼 All-silent input yields a 1-frame silent buffer — downstream writers never see a 0-byte chunk
 
 ### 📦 Safe Batch Processing 🏭
@@ -149,7 +151,7 @@ clipforge-cli.exe analyze input.wav [--backend auto|cpp|asm]
 # 🎚️ Normalize to -1.0 dBFS peak
 clipforge-cli.exe normalize input.wav --target-dbfs -1.0 --output output.wav [--backend auto|cpp|asm]
 
-# ✂️ Trim silence below -45 dBFS, keep 100 ms tail
+# ✂️ Trim with a minimum activity threshold of -45 dBFS and 100 ms tail padding
 clipforge-cli.exe trim input.wav --threshold-dbfs -45 --tail-ms 100 --head-ms 0 --min-audio-ms 0 --output trimmed.wav
 
 # 🏭 Batch a directory (preview first 👀)
@@ -167,7 +169,7 @@ clipforge-cli.exe batch "D:\Recordings" --operation both --target-dbfs -1.0 --th
 | `3` | ❌ Processing error (`IoError`, `PathCollision`, `InvalidParameter`, …) |
 | `4` | ⚠️ Batch completed with partial failures (see per-row CSV status) |
 
-### 📊 Example Session (verified on Windows x64, 2026-10-15)
+### 📊 Example Session (including legacy peak trim)
 ```text
 $ clipforge-cli.exe analyze a_sine.wav --backend cpp
 File:               a_sine.wav
@@ -183,7 +185,7 @@ Normalized 'a_sine.wav' -> 'a_norm.wav' 🎚️
   Input Peak:  0.2500 → Output Peak: 0.8913 (-1.00 dBFS) 🎯
   Applied Gain: 11.04 dB 📢
 
-$ clipforge-cli.exe trim c_sil.wav --threshold-dbfs -45 --tail-ms 100 --output c_trim.wav
+$ clipforge-cli.exe trim c_sil.wav --legacy-peak --threshold-dbfs -45 --tail-ms 100 --output c_trim.wav
 Trimmed 'c_sil.wav' -> 'c_trim.wav' ✂️
   Original: 8000 → Trimmed: 4799 frames
   Removed Lead: 2001 | Trail: 1200 🧹
@@ -204,7 +206,7 @@ ctest --preset windows-x64-release --output-on-failure
 | Suite | File | Coverage |
 |---|---|---|
 | 🎵 `wav` | `tests/audio/test_wav_io.cpp` | PCM16/24/Float32 round-trip (mono+stereo), odd-size `JUNK` + `data`-before-`fmt `, `NaN`/`Inf` rejection, truncation rejection, duplicate-chunk + inconsistent-metadata + unsupported-format adversarial cases, valid/rejected `WAVE_FORMAT_EXTENSIBLE` |
-| 🏭 `processing` | `tests/processing/test_processing.cpp` | Silent-norm safety, −6.02 dBFS → 0.5 linear, frame-exact trim (no-pad / tail-pad / head-pad), all-silent → 1 frame, min-duration filtering, Analyzer peak/RMS/clip/silence + empty report, invalid-parameter and `NaN` rejection, source-overwrite `PathCollision` |
+| 🏭 `processing` | `tests/processing/test_processing.cpp` | Silent-norm safety, −6.02 dBFS → 0.5 linear, adaptive trim with noise, hum, and clicks, frame-exact legacy trim (no-pad / tail-pad / head-pad), all-silent → 1 frame, min-duration filtering, Analyzer peak/RMS/clip/silence + empty report, invalid-parameter and `NaN` rejection, source-overwrite `PathCollision` |
 | 🥊 `dsp` | `tests/dsp/test_dsp_differential.cpp` | 20 sizes (0 → 65537) × 4 misalignments × 6 thresholds, bit-exact `float` equality, canary guards, nullptr safety |
 | 📦 `batch` | `tests/services/test_batch.cpp` | Dry-run counting without writes, real multi-file writes, missing input dir, input==output collision, existing-target refusal, CSV report content, trim operation |
 
