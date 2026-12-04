@@ -10,6 +10,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(CLIPFORGE_ENABLE_RNNOISE "Enable optional RNNoise voice denoising" OFF)
+if(CLIPFORGE_ENABLE_RNNOISE)
+    enable_language(C)
+    include(cmake/ClipForgeRNNoise.cmake)
+endif()
+
 option(CLIPFORGE_ENABLE_ASM   "Enable NASM x86-64 SSE2 backend when available" ON)
 option(CLIPFORGE_BUILD_CLI    "Build clipforge-cli executable" ON)
 option(CLIPFORGE_BUILD_TESTS  "Build CTest unit and differential test suite" ON)
@@ -57,6 +63,10 @@ if(MSVC)
     target_compile_definitions(clipforge_ebur128 PRIVATE _USE_MATH_DEFINES)
 endif()
 target_link_libraries(clipforge_core PRIVATE clipforge_ebur128)
+
+if(CLIPFORGE_ENABLE_RNNOISE)
+    clipforge_add_voice_denoise(clipforge_core)
+endif()
 target_include_directories(clipforge_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
