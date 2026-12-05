@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Redesign the native Qt batch workspace with a warm neutral palette, guided folder setup, a selectable file queue, and inline error details.
 - Keep processing controls locked during a batch and decode folder-picker URLs as native paths.
+- Make stopped-batch output retention explicit, preserve literal file paths in plain-text tooltips, and keep the workspace usable on smaller desktops.
+- Add real native-app screenshots, a compressed walkthrough, and local Qt development instructions.
 
 ## [0.2.0] - 2026-10-16 ✨
 

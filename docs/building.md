@@ -77,9 +77,28 @@ statically; there are no runtime downloads. The direct g++ tasks and the
 default CMake build need neither dependency and report that the operation
 is unavailable. See [LICENSE](../LICENSE) for the third-party notices.
 
-### Qt 6 Quick (CI-only)
+### Qt 6 Quick
 
-The Qt slice needs Qt 6.8, installed only on CI (`install-qt-action@v4`, `win64_msvc2022_64` + `qtshadertools`). Add `-DCLIPFORGE_BUILD_QT_UI=ON` to the configure step; the `build-test-qt` job (release commits/tags, or dispatch with `run_qt=true`) builds `clipforge-ui`, runs `qmllint` and offscreen `CTest` (`clipforge.qt_bridge`, `clipforge.qt_smoke`), packages with `windeployqt` plus the official `vc_redist`, and uploads the ZIP artifact.
+The native UI requires Qt 6.8 with Quick, Quick Controls, SVG, Concurrent and Test modules. Windows CI installs `win64_msvc2022_64` and `qtshadertools`; the `build-test-qt` job (release commits/tags, or dispatch with `run_qt=true`) builds `clipforge-ui`, runs `qmllint` and offscreen `CTest` (`clipforge.qt_bridge`, `clipforge.qt_smoke`), packages with `windeployqt` plus the official `vc_redist`, and uploads the ZIP artifact.
+
+#### Local Linux development
+
+With GCC 12 and CMake installed, the following was verified on Ubuntu with Qt 6.8.3. The UI remains optional; core-only builds do not need Qt.
+
+```sh
+python3 -m pip install --user 'aqtinstall==3.3.0'
+python3 -m aqt install-qt linux desktop 6.8.3 linux_gcc_64 -O "$HOME/.local/Qt" -m qtshadertools
+CXX=g++-12 cmake -S . -B build-qt -DCLIPFORGE_BUILD_QT_UI=ON -DCLIPFORGE_BUILD_BENCH=OFF -DCMAKE_PREFIX_PATH="$HOME/.local/Qt/6.8.3/gcc_64"
+cmake --build build-qt -j4
+./build-qt/clipforge-ui
+```
+
+Run the native tests without a display and lint the QML:
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ctest --test-dir build-qt --output-on-failure
+"$HOME/.local/Qt/6.8.3/gcc_64/bin/qmllint" apps/qt/qml/Theme.qml apps/qt/qml/Main.qml --unqualified disable
+```
 
 ### CMake options
 

@@ -5,22 +5,20 @@
   <img src="assets/clipforge-logo-light.svg" width="128" alt="ClipForge logo">
 </picture>
 
-# 🎬 ClipForge
+# ClipForge
 
-### Offline Audio Inspection & Batch-Processing Toolkit
-#### C++23 • NASM x86-64 SSE2 • CMake • CLI • Tests • Benchmarks
+### Your audio. Your machine. A clearer workflow.
 
-![C++23](https://img.shields.io/badge/C++-23-blue?style=for-the-badge&logo=cplusplus&logoColor=white)
-![Windows x64](https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)
-![CMake](https://img.shields.io/badge/CMake-3.25+-064F8C?style=for-the-badge&logo=cmake&logoColor=white)
-![NASM](https://img.shields.io/badge/NASM-SSE2-orange?style=for-the-badge&logo=nasm&logoColor=white)
-![License MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge&logo=opensourceinitiative&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-passing-brightgreen?style=for-the-badge&logo=checkmarx&logoColor=white)
-![Platform](https://img.shields.io/badge/Offline-100%25-blueviolet?style=for-the-badge&logo=lock&logoColor=white)
+Offline audio inspection and batch processing, with a native Qt desktop workspace and a C++23 command-line toolkit.
 
-> 🎙️ Inspect 🔊, normalize 🎚️, and trim silence ✂️ across podcast, interview, lecture, and voice-note recordings — **100% offline** 🔒. No cloud uploads, ever.
+[![Build](https://github.com/ThanhNguyxnOrg/ClipForge/actions/workflows/ci.yml/badge.svg)](https://github.com/ThanhNguyxnOrg/ClipForge/actions/workflows/ci.yml)
+![C++23](https://img.shields.io/badge/C%2B%2B-23-4B6584)
+![Qt 6.8](https://img.shields.io/badge/Qt-6.8-6A865A)
+[![MIT License](https://img.shields.io/badge/License-MIT-8A785C)](LICENSE)
 
-[🚀 Quick Start](#-quick-start) • [✨ Features](#-features) • [📖 CLI Reference](#-cli-reference) • [🏗️ Architecture](#️-architecture) • [⚡ Benchmarks](#-benchmarks) • [🧪 Testing](#-testing) • [🤝 Contributing](CONTRIBUTING.md)
+Normalize levels and trim silence across interviews, podcasts and voice recordings. Audio stays on your computer.
+
+[Desktop demo](#native-desktop-workspace) · [Download](https://github.com/ThanhNguyxnOrg/ClipForge/releases) · [Build](docs/building.md) · [CLI reference](#-cli-reference) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
@@ -28,6 +26,7 @@
 
 ## 📋 Table of Contents
 
+- [Native desktop workspace](#native-desktop-workspace)
 - [🎯 Why ClipForge?](#-why-clipforge)
 - [✨ Features](#-features)
 - [🚀 Quick Start](#-quick-start)
@@ -40,6 +39,37 @@
 - [🤝 Contributing](#-contributing)
 - [🔒 Security](#-security)
 - [📄 License](#-license)
+
+---
+
+## Native desktop workspace
+
+![ClipForge native Qt workspace with a completed batch and selected recording](docs/media/workspace.png)
+
+The redesigned workspace puts folder setup, processing choices and a selectable file queue in one place. A persistent action bar keeps progress and Cancel within reach, including at the compact 760 × 520 window size.
+
+### See it in action
+
+[![Short walkthrough of configuring folders, processing WAVs and inspecting the queue](docs/media/workspace-demo.gif)](docs/media/clipforge-walkthrough.mp4)
+
+[Watch the compressed MP4 walkthrough](docs/media/clipforge-walkthrough.mp4)
+
+1. Choose an input folder and a separate output folder; include subfolders when needed.
+2. Select **Normalize levels**, **Trim silence**, or **Normalize + trim**. Scroll the setup pane for **Dry run**, which previews without writing files.
+3. Run the batch, then select a queue row with the mouse or arrow keys to inspect its path or error. Hover a row for the full path.
+
+Cancellation stops between files, not in the middle of writing one. Completed outputs are kept. A stopped batch has no final per-file summary, so check the output folder before running it again; the workspace marks these results **Stopped** rather than claiming no files were written.
+
+The desktop workspace currently exposes peak normalization and silence trimming. Denoising, hum removal and advanced loudness options remain available through the CLI.
+
+<details>
+<summary>Empty workspace</summary>
+
+![ClipForge empty workspace with guided folder setup](docs/media/workspace-empty.png)
+
+</details>
+
+*Development preview captured from the real Qt 6.8.3 app on Linux using generated WAV fixtures. Native fonts and folder dialogs vary by platform; released Windows packages may show the previous UI until this redesign ships.*
 
 ---
 
@@ -434,7 +464,7 @@ See [docs/architecture.md](docs/architecture.md) for the full layered-design wri
 
 - [x] ✅ **Phase 1 (MVP):** parser/writer, analyze, normalize, trim, batch, dual DSP, CLI, tests, bench
 - [x] 🖥️ **Phase 2 slice 1:** Qt 6 Quick batch app — queue, progress/cancel, theme, headless tests, `windeployqt` CI artifact
-- [ ] 🌊 **Phase 2 slice 2:** waveform preview, folder picker, DSP parameter fields, CSV toggle
+- [ ] 🌊 **Phase 2 slice 2:** waveform preview, DSP parameter fields, CSV toggle
 - [ ] ⚡ AVX2 backend (after SSE2 baseline on target hardware)
 - [ ] 🎧 FLAC / MP3 / OGG decode
 - [x] 🤖 Automation: Dependabot + auto-merge + CI + Windows release (see [📦 docs/release-process.md](docs/release-process.md))
@@ -455,7 +485,9 @@ Required configuration: `BOT_APP_ID` (organization variable; numeric GitHub App 
 
 ## 🖥️ Qt Desktop App (Slice 1)
 
-A Qt 6 Quick batch GUI ships alongside the CLI: file queue, per-file and overall progress, cancel, and the same `EngineFacade` guarantees (collision guards, CSV reports). No local Qt needed — download `ClipForge-<ver>-windows-x64-qt.zip` from any [GitHub Release](https://github.com/ThanhNguyxnOrg/ClipForge/releases) (double-clickable `clipforge-ui.exe`, `vc_redist` bundled) or from a green `CI 🧪` run artifact. Waveform preview arrives in slice 2.
+A Qt 6 Quick batch GUI ships alongside the CLI. See the [native workspace demo](#native-desktop-workspace) for the redesigned folder setup, file queue, progress and cancellation states. Audio processing uses the same local `EngineFacade` and collision guards as the CLI; waveform preview is not implemented yet.
+
+For the packaged Windows app, download `ClipForge-<ver>-windows-x64-qt.zip` from [GitHub Releases](https://github.com/ThanhNguyxnOrg/ClipForge/releases), extract it and open `clipforge-ui.exe`. Qt and the Visual C++ runtime installer are bundled. To build the development UI locally, follow [Building](docs/building.md#qt-6-quick).
 
 ---
 
