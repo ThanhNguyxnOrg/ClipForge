@@ -709,7 +709,7 @@ ApplicationWindow {
                     root.totalDone = 0;
                     root.totalCount = 0;
                     queueView.currentIndex = -1;
-                    bridge.startBatch(inputDirField.text.trim(), outputDirField.text.trim(), operationBox.currentValue, -1.0, -45.0, recursiveBox.checked, dryRunBox.checked);
+                        bridge.startBatch(inputDirField.text, outputDirField.text, operationBox.currentValue, -1.0, -45.0, recursiveBox.checked, dryRunBox.checked);
                 }
             }
         }

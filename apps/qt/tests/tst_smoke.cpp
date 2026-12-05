@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <QDir>
 #include <QGuiApplication>
 #include <QFileInfo>
 #include <QQuickItem>
@@ -149,17 +150,25 @@ private slots:
     void start_button_drives_batch_data() {
         QTest::addColumn<int>("operationIndex");
         QTest::addColumn<bool>("dryRun");
-        QTest::newRow("normalize") << 0 << false;
-        QTest::newRow("trim") << 1 << false;
-        QTest::newRow("normalize-and-trim") << 2 << false;
-        QTest::newRow("dry-run") << 0 << true;
+        QTest::addColumn<QString>("pathSuffix");
+        QTest::newRow("normalize") << 0 << false << QString();
+        QTest::newRow("trim") << 1 << false << QString();
+        QTest::newRow("normalize-and-trim") << 2 << false << QString();
+        QTest::newRow("dry-run") << 0 << true << QString();
+#ifndef Q_OS_WIN
+        QTest::newRow("preserve-trailing-spaces") << 0 << false << u" "_s;
+#endif
     }
 
     void start_button_drives_batch() {
         QFETCH(int, operationIndex);
         QFETCH(bool, dryRun);
+        QFETCH(QString, pathSuffix);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
+        const auto inputPath = dir.path() + u"/source"_s + pathSuffix;
+        const auto outputPath = dir.path() + u"/out"_s + pathSuffix;
+        QVERIFY(QDir().mkpath(inputPath));
         {
             clipforge::audio::WavFormatInfo fmt{};
             fmt.sample_format = clipforge::audio::SampleFormat::Float32;
@@ -169,7 +178,7 @@ private slots:
             fmt.block_align = 4;
             fmt.byte_rate = 4000;
             const auto st = clipforge::audio::WavWriter::write_file(
-                std::filesystem::path((dir.path() + u"/a.wav"_s).toStdWString()),
+                std::filesystem::path((inputPath + u"/a.wav"_s).toStdWString()),
                 clipforge::audio::AudioBuffer(fmt, std::vector<float>(100, 0.25f)));
             QVERIFY(st.has_value());
         }
@@ -191,8 +200,8 @@ private slots:
         QVERIFY(inputField != nullptr);
         QVERIFY(outputField != nullptr);
         QVERIFY(startButton != nullptr);
-        QVERIFY(inputField->setProperty("text", dir.path()));
-        QVERIFY(outputField->setProperty("text", dir.path() + u"/out"_s));
+        QVERIFY(inputField->setProperty("text", inputPath));
+        QVERIFY(outputField->setProperty("text", outputPath));
         auto *operation = win->findChild<QObject *>(u"operationBox"_s);
         auto *dryRunControl = win->findChild<QObject *>(u"dryRunBox"_s);
         auto *cancel = win->findChild<QObject *>(u"cancelButton"_s);
@@ -225,7 +234,10 @@ private slots:
         QVERIFY(controlsLocked);
         QVERIFY(startButton->isEnabled());
         QVERIFY(!cancel->property("enabled").toBool());
-        QCOMPARE(QFileInfo::exists(dir.path() + u"/out/a.wav"_s), !dryRun);
+        QCOMPARE(QFileInfo::exists(outputPath + u"/a.wav"_s), !dryRun);
+        if (!pathSuffix.isEmpty()) {
+            QVERIFY(!QFileInfo::exists(outputPath.trimmed() + u"/a.wav"_s));
+        }
     }
 };
 
