@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Redesign the native Qt batch workspace with a warm neutral palette, guided folder setup, a selectable file queue, and inline error details.
+- Keep processing controls locked during a batch and decode folder-picker URLs as native paths.
+
 ## [0.2.0] - 2026-10-16 ✨
 
 First officially stable release: redesigned Qt app, fuller tests, bot-owned pipeline.
@@ -99,4 +105,3 @@ First public MVP release.
 - Add libvips image compression and conversion ([f6e86ec](https://github.com/ThanhNguyxnOrg/ClipForge/commit/f6e86ec951e288caba6ae54c2f45bceb86fea39e))
 - chore: sync centrally managed CODEOWNERS ([db135d2](https://github.com/ThanhNguyxnOrg/ClipForge/commit/db135d2212aaf4aa68b8027d652a5ff15e6e055e))
 - chore: remove superseded CODEOWNERS ([9b3d3d0](https://github.com/ThanhNguyxnOrg/ClipForge/commit/9b3d3d0bb09e8d8621b884006d73007262fe4388))
-

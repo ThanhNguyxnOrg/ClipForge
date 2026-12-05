@@ -59,6 +59,40 @@ class TstBridge : public QObject {
     Q_OBJECT
 
 private slots:
+    void folder_urls_preserve_local_paths() {
+        EngineBridge bridge;
+        const QString path = QDir::tempPath() + u"/audio space/100% #voice"_s;
+        QCOMPARE(bridge.localFolderPath(QUrl::fromLocalFile(path)), QDir::toNativeSeparators(path));
+    }
+
+    void running_state_tracks_worker_lifecycle() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(!writeGoodWav(dir, u"a.wav"_s).isEmpty());
+        BatchQueueModel model;
+        EngineBridge bridge;
+        bridge.setQueueModel(&model);
+        QSignalSpy changed(&bridge, &EngineBridge::runningChanged);
+        QSignalSpy finished(&bridge, &EngineBridge::batchFinished);
+        QVERIFY(!bridge.running());
+        bridge.startBatch(dir.path(), dir.path() + u"/out"_s, u"normalize"_s, -1.0, -45.0, false, true);
+        QVERIFY(bridge.running());
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(waitFor(finished, 30000));
+        QVERIFY(!bridge.running());
+        QCOMPARE(changed.count(), 2);
+
+        // Validation failures must not leave the workspace locked.
+        bridge.startBatch(dir.path(), dir.path() + u"/out"_s, u"invalid"_s, -1.0, -45.0, false, true);
+        QVERIFY(!bridge.running());
+        QCOMPARE(changed.count(), 2);
+        finished.clear();
+        bridge.startBatch(dir.path() + u"/missing"_s, dir.path() + u"/out"_s, u"normalize"_s, -1.0, -45.0, false, true);
+        QVERIFY(waitFor(finished, 30000));
+        QVERIFY(!bridge.running());
+        QCOMPARE(finished.at(0).at(0).toBool(), false);
+    }
+
     void init_empty_model() {
         BatchQueueModel model;
         QCOMPARE(model.rowCount(), 0);

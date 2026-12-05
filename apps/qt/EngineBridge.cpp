@@ -26,6 +26,10 @@ void EngineBridge::setQueueModel(BatchQueueModel *model) {
     model_ = model;
 }
 
+QString EngineBridge::localFolderPath(const QUrl &url) const {
+    return QDir::toNativeSeparators(url.toLocalFile());
+}
+
 std::filesystem::path EngineBridge::toFsPath(const QString &s) {
 #ifdef Q_OS_WIN
     return std::filesystem::path(s.toStdWString());
@@ -123,6 +127,7 @@ void EngineBridge::startBatch(
 
     cancelFlag_.store(false, std::memory_order_relaxed);
     running_ = true;
+    emit runningChanged();
 
     auto future = QtConcurrent::run([=, this]() -> clipforge::Result<clipforge::services::BatchSummary> {
         clipforge::services::BatchRequest req{};
@@ -176,6 +181,7 @@ void EngineBridge::onWorkerFinished() {
         return;
     }
     running_ = false;
+    emit runningChanged();
     const bool wasCancelled = cancelFlag_.load(std::memory_order_relaxed);
     clipforge::Result<clipforge::services::BatchSummary> result;
     try {

@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QGuiApplication>
+#include <QFileInfo>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -66,10 +67,75 @@ private slots:
         engine.rootContext()->setContextProperty(u"bridge"_s, &bridge);
         engine.loadFromModule(u"ClipForge"_s, u"Main"_s);
         QVERIFY(!engine.rootObjects().isEmpty());
+        QTest::qWait(100);
         QVERIFY(warnings.isEmpty());
     }
 
+    void missing_folders_do_not_start_batch() {
+        BatchQueueModel model;
+        EngineBridge bridge;
+        bridge.setQueueModel(&model);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(u"batchModel"_s, &model);
+        engine.rootContext()->setContextProperty(u"bridge"_s, &bridge);
+        engine.loadFromModule(u"ClipForge"_s, u"Main"_s);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(win);
+        auto *button = win->findChild<QQuickItem *>(u"startButton"_s);
+        auto *cancel = win->findChild<QObject *>(u"cancelButton"_s);
+        auto *input = win->findChild<QObject *>(u"inputDirField"_s);
+        QVERIFY(button && cancel && input);
+        QTest::qWait(50);
+        QSignalSpy changed(&bridge, &EngineBridge::runningChanged);
+        QTest::mouseClick(win, Qt::LeftButton, {}, button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        QCOMPARE(changed.count(), 0);
+        QVERIFY(!cancel->property("enabled").toBool());
+        QVERIFY(input->property("invalid").toBool());
+        QVERIFY(input->property("activeFocus").toBool());
+        QCOMPARE(model.rowCount(), 0);
+    }
+
+    void queue_selection_shows_error_details() {
+        BatchQueueModel model;
+        model.setFiles({u"/recordings/interview.wav"_s, u"/recordings/room.wav"_s});
+        model.setRowError(0, u"Invalid WAV header"_s);
+        EngineBridge bridge;
+        bridge.setQueueModel(&model);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(u"batchModel"_s, &model);
+        engine.rootContext()->setContextProperty(u"bridge"_s, &bridge);
+        engine.loadFromModule(u"ClipForge"_s, u"Main"_s);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(win);
+        auto *queue = win->findChild<QQuickItem *>(u"queueView"_s);
+        auto *name = win->findChild<QObject *>(u"selectedFileName"_s);
+        auto *details = win->findChild<QObject *>(u"selectedFileDetails"_s);
+        QVERIFY(queue && name && details);
+        queue->setProperty("currentIndex", 0);
+        QTRY_VERIFY(queue->property("currentItem").value<QQuickItem *>());
+        auto *row = queue->property("currentItem").value<QQuickItem *>();
+        QTest::mouseClick(win, Qt::LeftButton, {}, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+        QCOMPARE(name->property("text").toString(), u"interview.wav"_s);
+        QCOMPARE(details->property("text").toString(), u"Invalid WAV header"_s);
+        QTest::keyClick(win, Qt::Key_Down);
+        QTRY_COMPARE(name->property("text").toString(), u"room.wav"_s);
+        QCOMPARE(details->property("text").toString(), u"/recordings/room.wav"_s);
+    }
+
+    void start_button_drives_batch_data() {
+        QTest::addColumn<int>("operationIndex");
+        QTest::addColumn<bool>("dryRun");
+        QTest::newRow("normalize") << 0 << false;
+        QTest::newRow("trim") << 1 << false;
+        QTest::newRow("normalize-and-trim") << 2 << false;
+        QTest::newRow("dry-run") << 0 << true;
+    }
+
     void start_button_drives_batch() {
+        QFETCH(int, operationIndex);
+        QFETCH(bool, dryRun);
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         {
@@ -105,6 +171,21 @@ private slots:
         QVERIFY(startButton != nullptr);
         QVERIFY(inputField->setProperty("text", dir.path()));
         QVERIFY(outputField->setProperty("text", dir.path() + u"/out"_s));
+        auto *operation = win->findChild<QObject *>(u"operationBox"_s);
+        auto *dryRunControl = win->findChild<QObject *>(u"dryRunBox"_s);
+        auto *cancel = win->findChild<QObject *>(u"cancelButton"_s);
+        QVERIFY(operation && dryRunControl && cancel);
+        QVERIFY(operation->setProperty("currentIndex", operationIndex));
+        QVERIFY(dryRunControl->setProperty("checked", dryRun));
+        // Assert while the worker is running, not after a fast batch finishes.
+        bool controlsLocked = false;
+        connect(&bridge, &EngineBridge::runningChanged, win, [&] {
+            if (bridge.running()) {
+                controlsLocked = !startButton->isEnabled() && cancel->property("enabled").toBool()
+                    && !inputField->property("enabled").toBool();
+            }
+        });
+        QTest::qWait(50);
 
         QSignalSpy finished(&bridge, &EngineBridge::batchFinished);
         const QPoint pt = startButton
@@ -119,6 +200,10 @@ private slots:
         QCOMPARE(finished.at(0).at(0).toBool(), true);
         QCOMPARE(model.rowCount(), 1);
         QCOMPARE(model.statusAt(0), u"done"_s);
+        QVERIFY(controlsLocked);
+        QVERIFY(startButton->isEnabled());
+        QVERIFY(!cancel->property("enabled").toBool());
+        QCOMPARE(QFileInfo::exists(dir.path() + u"/out/a.wav"_s), !dryRun);
     }
 };
 
