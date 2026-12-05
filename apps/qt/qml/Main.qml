@@ -500,6 +500,7 @@ ApplicationWindow {
                                 height: 64
                                 hoverEnabled: true
                                 Accessible.name: shortName + ", " + theme.statusLabel(status)
+                                Accessible.description: fileName
                                 onClicked: {
                                     queueView.currentIndex = index;
                                     queueView.forceActiveFocus();
@@ -550,8 +551,8 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                                ToolTip.visible: hovered && (errorMessage.length > 0 || status === "cancelled")
-                                ToolTip.text: errorMessage || (status === "cancelled" ? root.stoppedFileMessage : "")
+                                ToolTip.visible: hovered
+                                ToolTip.text: fileName + (errorMessage ? "\n\n" + errorMessage : status === "cancelled" ? "\n\n" + root.stoppedFileMessage : "")
                                 ToolTip.delay: 400
                             }
                         }
@@ -623,6 +624,12 @@ ApplicationWindow {
                             elide: Text.ElideRight
                             maximumLineCount: 3
                             font.pixelSize: 13
+                            Accessible.description: queueView.selectedFile ? queueView.selectedFile.fileName : ""
+                            ToolTip.visible: detailsHover.hovered && queueView.currentIndex >= 0
+                            ToolTip.text: queueView.selectedFile ? queueView.selectedFile.fileName : ""
+                            HoverHandler {
+                                id: detailsHover
+                            }
                         }
                     }
                 }
