@@ -147,6 +147,31 @@ private slots:
         QCOMPARE(details->property("text").toString(), u"/recordings/room.wav"_s);
     }
 
+    void cancelled_batch_does_not_claim_unwritten_outputs() {
+        BatchQueueModel model;
+        model.setFiles({u"/audio/first.wav"_s});
+        model.setRowStatus(0, u"cancelled"_s);
+        EngineBridge bridge;
+        bridge.setQueueModel(&model);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(u"batchModel"_s, &model);
+        engine.rootContext()->setContextProperty(u"bridge"_s, &bridge);
+        engine.loadFromModule(u"ClipForge"_s, u"Main"_s);
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *root = engine.rootObjects().first();
+        QVERIFY(root->setProperty("cancellationRequested", true));
+        emit bridge.batchFinished(false, u"Cancelled by user"_s);
+        QVERIFY(!root->property("hasError").toBool());
+        QVERIFY(root->property("statusMessage").toString().contains(u"completed files are kept"_s));
+        auto *count = root->findChild<QObject *>(u"batchCount"_s);
+        auto *queue = root->findChild<QQuickItem *>(u"queueView"_s);
+        auto *details = root->findChild<QObject *>(u"selectedFileDetails"_s);
+        QVERIFY(count && queue && details);
+        QCOMPARE(count->property("text").toString(), u"Stopped"_s);
+        QVERIFY(queue->setProperty("currentIndex", 0));
+        QTRY_VERIFY(details->property("text").toString().contains(u"may already have been written"_s));
+    }
+
     void start_button_drives_batch_data() {
         QTest::addColumn<int>("operationIndex");
         QTest::addColumn<bool>("dryRun");

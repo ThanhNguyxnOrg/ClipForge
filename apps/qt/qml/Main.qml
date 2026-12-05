@@ -23,9 +23,11 @@ ApplicationWindow {
     property int totalCount: 0
     property bool submitted: false
     property bool cancellationRequested: false
+    property bool stopped: false
     property bool hasError: false
     readonly property bool compact: height < 700 || width < 1000
     property string statusMessage: "Choose an input folder and a separate output folder."
+    readonly property string stoppedFileMessage: "Stopped without a final result. This file may already have been written. Check the output folder before running again."
     readonly property bool inputMissing: submitted && inputDirField.text.trim().length === 0
     readonly property bool outputMissing: submitted && outputDirField.text.trim().length === 0
 
@@ -153,9 +155,10 @@ ApplicationWindow {
             root.totalCount = total;
         }
         function onBatchFinished(ok, message) {
+            root.stopped = root.cancellationRequested && !ok;
             root.cancellationRequested = false;
-            root.hasError = !ok;
-            root.statusMessage = (ok ? "Batch finished · " : "Batch stopped · ") + message;
+            root.hasError = !ok && !root.stopped;
+            root.statusMessage = root.stopped ? "Batch stopped · Check the output folder; completed files are kept." : (ok ? "Batch finished · " : "Batch stopped · ") + message;
         }
         function onBatchError(message) {
             root.hasError = true;
@@ -259,6 +262,7 @@ ApplicationWindow {
                     contentWidth: availableWidth
                     clip: true
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AlwaysOn
                     ColumnLayout {
                         width: setupScroll.availableWidth
                         spacing: 12
@@ -546,8 +550,8 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                                ToolTip.visible: hovered && errorMessage.length > 0
-                                ToolTip.text: errorMessage
+                                ToolTip.visible: hovered && (errorMessage.length > 0 || status === "cancelled")
+                                ToolTip.text: errorMessage || (status === "cancelled" ? root.stoppedFileMessage : "")
                                 ToolTip.delay: 400
                             }
                         }
@@ -613,7 +617,7 @@ ApplicationWindow {
                             objectName: "selectedFileDetails"
                             Layout.fillWidth: true
                             Layout.maximumHeight: 72
-                            text: queueView.selectedFile ? (queueView.selectedFile.errorMessage || queueView.selectedFile.fileName) : "Select a file to inspect its path or an error."
+                            text: queueView.selectedFile ? (queueView.selectedFile.errorMessage || (queueView.selectedFile.status === "cancelled" ? root.stoppedFileMessage : queueView.selectedFile.fileName)) : "Select a file to inspect its path or an error."
                             color: queueView.selectedFile && queueView.selectedFile.errorMessage ? theme.danger : theme.secondary
                             wrapMode: Text.WrapAnywhere
                             elide: Text.ElideRight
@@ -649,7 +653,8 @@ ApplicationWindow {
                         }
                     }
                     Caption {
-                        text: root.totalDone + " / " + root.totalCount
+                        objectName: "batchCount"
+                        text: root.stopped ? "Stopped" : root.totalDone + " / " + root.totalCount
                         font.family: theme.monoFont
                     }
                 }
@@ -670,7 +675,7 @@ ApplicationWindow {
                             width: parent.width * (root.totalCount > 0 ? root.totalDone / root.totalCount : 0)
                             height: parent.height
                             radius: 2
-                            color: theme.accent
+                            color: root.stopped ? theme.border : theme.accent
                         }
                     }
                 }
@@ -705,10 +710,11 @@ ApplicationWindow {
                     }
                     root.hasError = false;
                     root.cancellationRequested = false;
+                    root.stopped = false;
                     root.totalDone = 0;
                     root.totalCount = 0;
                     queueView.currentIndex = -1;
-                        bridge.startBatch(inputDirField.text, outputDirField.text, operationBox.currentValue, -1.0, -45.0, recursiveBox.checked, dryRunBox.checked);
+                    bridge.startBatch(inputDirField.text, outputDirField.text, operationBox.currentValue, -1.0, -45.0, recursiveBox.checked, dryRunBox.checked);
                 }
             }
         }

@@ -29,7 +29,7 @@ QtObject {
         case "failed":
             return "Failed";
         case "cancelled":
-            return "Cancelled";
+            return "Stopped";
         default:
             return "Queued";
         }
