@@ -5,6 +5,7 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QString>
+#include <QUrl>
 
 #include "clipforge/core/result.hpp"
 #include "clipforge/services/engine_facade.hpp"
@@ -13,6 +14,7 @@
 
 class EngineBridge : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 
 public:
     explicit EngineBridge(QObject *parent = nullptr);
@@ -20,6 +22,9 @@ public:
 
     void setQueueModel(BatchQueueModel *model);
     [[nodiscard]] BatchQueueModel *queueModel() const noexcept { return model_; }
+    [[nodiscard]] bool running() const noexcept { return running_; }
+
+    Q_INVOKABLE QString localFolderPath(const QUrl &url) const;
 
     Q_INVOKABLE void startBatch(
         const QString &inputDir,
@@ -33,6 +38,7 @@ public:
     Q_INVOKABLE QStringList scanWavFiles(const QString &inputDir, bool recursive, const QString &outputDir = {}) const;
 
 signals:
+    void runningChanged();
     void fileProgress(int completed, int total, const QString &currentFile);
     void totalProgress(int completed, int total);
     void batchFinished(bool ok, const QString &message);
