@@ -2,13 +2,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import QtQuick.Window
 
 ApplicationWindow {
     id: root
     visible: true
-    width: Math.min(1200, Screen.desktopAvailableWidth)
-    height: Math.min(820, Screen.desktopAvailableHeight)
+    width: 1200
+    height: 820
     minimumWidth: 760
     minimumHeight: 520
     title: "ClipForge — Batch workspace"
