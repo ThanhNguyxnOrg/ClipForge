@@ -107,3 +107,24 @@ First public MVP release.
 - Add libvips image compression and conversion ([f6e86ec](https://github.com/ThanhNguyxnOrg/ClipForge/commit/f6e86ec951e288caba6ae54c2f45bceb86fea39e))
 - chore: sync centrally managed CODEOWNERS ([db135d2](https://github.com/ThanhNguyxnOrg/ClipForge/commit/db135d2212aaf4aa68b8027d652a5ff15e6e055e))
 - chore: remove superseded CODEOWNERS ([9b3d3d0](https://github.com/ThanhNguyxnOrg/ClipForge/commit/9b3d3d0bb09e8d8621b884006d73007262fe4388))
+
+## [0.3.0] - 2026-12-05
+
+### Features
+
+- redesign the native batch workspace ([56a5431](https://github.com/ThanhNguyxnOrg/ClipForge/commit/56a54313af3244ae329cfb3228ce0f8a8dc0c781))
+
+### Bug Fixes and Performance
+
+- restore theme loading and polish native layouts ([80bd5eb](https://github.com/ThanhNguyxnOrg/ClipForge/commit/80bd5eb60a756cd6418fd4c32f21adcdfa7590c7))
+- keep batch actions visible on small desktops ([8df88c6](https://github.com/ThanhNguyxnOrg/ClipForge/commit/8df88c6f89be4034cc5d3989ab23a43dfbd9efe2))
+- preserve selected folder whitespace ([83824f8](https://github.com/ThanhNguyxnOrg/ClipForge/commit/83824f886ce51af4689704911c9833631cca7f51))
+- fit the actual launch screen work area ([9594a50](https://github.com/ThanhNguyxnOrg/ClipForge/commit/9594a502f74dd64f01d770c27642db3a5c27e033))
+- make interrupted batch outcomes explicit ([f4ab63f](https://github.com/ThanhNguyxnOrg/ClipForge/commit/f4ab63fafd28da7679614405279f3bded708fa0e))
+- retain full paths in stopped file tooltips ([22fc003](https://github.com/ThanhNguyxnOrg/ClipForge/commit/22fc003af7468fbf4e8b9206f80f3af6915cbdb4))
+- render file paths as plain text ([f992912](https://github.com/ThanhNguyxnOrg/ClipForge/commit/f992912fcf45d24c482fbb048d624e2c6e4652d0))
+
+### Other changes
+
+- docs: showcase the native workspace with real app media ([62547fe](https://github.com/ThanhNguyxnOrg/ClipForge/commit/62547fea73b96a202ba8fe0fa13dc87a1c6f904e))
+
