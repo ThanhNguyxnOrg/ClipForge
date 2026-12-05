@@ -119,7 +119,7 @@ private slots:
 
     void queue_selection_shows_error_details() {
         BatchQueueModel model;
-        model.setFiles({u"/recordings/interview.wav"_s, u"/recordings/room.wav"_s});
+        model.setFiles({u"/recordings/interview <b>.wav"_s, u"/recordings/room.wav"_s});
         model.setRowError(0, u"Invalid WAV header"_s);
         EngineBridge bridge;
         bridge.setQueueModel(&model);
@@ -140,7 +140,14 @@ private slots:
         auto *row = queue->property("currentItem").value<QQuickItem *>();
         QTest::mouseClick(win, Qt::LeftButton, {}, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
         QVERIFY(queue->hasActiveFocus());
-        QCOMPARE(name->property("text").toString(), u"interview.wav"_s);
+        QCOMPARE(name->property("text").toString(), u"interview <b>.wav"_s);
+        QCOMPARE(name->property("textFormat").toInt(), int(Qt::PlainText));
+        auto *tip = row->findChild<QObject *>(u"fileTooltip"_s);
+        QVERIFY(tip);
+        auto *tipText = tip->property("contentItem").value<QQuickItem *>();
+        QVERIFY(tipText);
+        QVERIFY(tipText->property("text").toString().startsWith(u"/recordings/interview <b>.wav"_s));
+        QCOMPARE(tipText->property("textFormat").toInt(), int(Qt::PlainText));
         QCOMPARE(details->property("text").toString(), u"Invalid WAV header"_s);
         QTest::keyClick(win, Qt::Key_Down);
         QTRY_COMPARE(name->property("text").toString(), u"room.wav"_s);

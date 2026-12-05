@@ -32,8 +32,27 @@ ApplicationWindow {
     readonly property bool outputMissing: submitted && outputDirField.text.trim().length === 0
 
     component Caption: Label {
+        textFormat: Text.PlainText
         color: theme.muted
         font.pixelSize: 13
+    }
+
+    component PlainTip: ToolTip {
+        id: tip
+        padding: 10
+        implicitWidth: Math.min(root.width - 32, contentItem.implicitWidth + leftPadding + rightPadding)
+        contentItem: Text {
+            text: tip.text
+            textFormat: Text.PlainText
+            font: tip.font
+            color: theme.ink
+            wrapMode: Text.WrapAnywhere
+        }
+        background: Rectangle {
+            color: theme.raised
+            border.color: theme.border
+            radius: theme.controlRadius
+        }
     }
 
     component ActionButton: Button {
@@ -527,6 +546,7 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             text: queueRow.shortName
+                                            textFormat: Text.PlainText
                                             color: theme.ink
                                             elide: Text.ElideMiddle
                                             font.weight: Font.Medium
@@ -551,9 +571,12 @@ ApplicationWindow {
                                         }
                                     }
                                 }
-                                ToolTip.visible: hovered
-                                ToolTip.text: fileName + (errorMessage ? "\n\n" + errorMessage : status === "cancelled" ? "\n\n" + root.stoppedFileMessage : "")
-                                ToolTip.delay: 400
+                                PlainTip {
+                                    objectName: "fileTooltip"
+                                    visible: queueRow.hovered
+                                    text: queueRow.fileName + (queueRow.errorMessage ? "\n\n" + queueRow.errorMessage : queueRow.status === "cancelled" ? "\n\n" + root.stoppedFileMessage : "")
+                                    delay: 400
+                                }
                             }
                         }
                         ColumnLayout {
@@ -608,6 +631,7 @@ ApplicationWindow {
                         }
                         Label {
                             objectName: "selectedFileName"
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: queueView.selectedFile ? queueView.selectedFile.shortName : "No file selected"
                             color: theme.ink
@@ -616,6 +640,7 @@ ApplicationWindow {
                         }
                         Label {
                             objectName: "selectedFileDetails"
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             Layout.maximumHeight: 72
                             text: queueView.selectedFile ? (queueView.selectedFile.errorMessage || (queueView.selectedFile.status === "cancelled" ? root.stoppedFileMessage : queueView.selectedFile.fileName)) : "Select a file to inspect its path or an error."
@@ -625,8 +650,10 @@ ApplicationWindow {
                             maximumLineCount: 3
                             font.pixelSize: 13
                             Accessible.description: queueView.selectedFile ? queueView.selectedFile.fileName : ""
-                            ToolTip.visible: detailsHover.hovered && queueView.currentIndex >= 0
-                            ToolTip.text: queueView.selectedFile ? queueView.selectedFile.fileName : ""
+                            PlainTip {
+                                visible: detailsHover.hovered && queueView.currentIndex >= 0
+                                text: queueView.selectedFile ? queueView.selectedFile.fileName : ""
+                            }
                             HoverHandler {
                                 id: detailsHover
                             }
@@ -649,12 +676,15 @@ ApplicationWindow {
                         objectName: "statusLine"
                         Layout.fillWidth: true
                         text: bridge.running ? (root.cancellationRequested ? "Stopping after the current file…" : "Processing your files…") : root.statusMessage
+                        textFormat: Text.PlainText
                         color: root.hasError ? theme.danger : theme.secondary
                         font.pixelSize: 13
                         elide: Text.ElideRight
                         Accessible.name: text
-                        ToolTip.visible: statusHover.hovered
-                        ToolTip.text: text
+                        PlainTip {
+                            visible: statusHover.hovered
+                            text: bridge.running ? (root.cancellationRequested ? "Stopping after the current file…" : "Processing your files…") : root.statusMessage
+                        }
                         HoverHandler {
                             id: statusHover
                         }
