@@ -113,10 +113,12 @@ private slots:
         auto *name = win->findChild<QObject *>(u"selectedFileName"_s);
         auto *details = win->findChild<QObject *>(u"selectedFileDetails"_s);
         QVERIFY(queue && name && details);
+        QTest::qWait(50);
         queue->setProperty("currentIndex", 0);
         QTRY_VERIFY(queue->property("currentItem").value<QQuickItem *>());
         auto *row = queue->property("currentItem").value<QQuickItem *>();
         QTest::mouseClick(win, Qt::LeftButton, {}, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+        QVERIFY(queue->hasActiveFocus());
         QCOMPARE(name->property("text").toString(), u"interview.wav"_s);
         QCOMPARE(details->property("text").toString(), u"Invalid WAV header"_s);
         QTest::keyClick(win, Qt::Key_Down);

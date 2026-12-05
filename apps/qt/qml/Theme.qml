@@ -12,7 +12,7 @@ QtObject {
     readonly property color accent: "#E9A66C"
     readonly property color accentHover: "#F2BA8C"
     readonly property color accentPressed: "#D49258"
-    readonly property color onAccent: "#252018"
+    readonly property color accentInk: "#252018"
     readonly property color success: "#B4D7B1"
     readonly property color danger: "#F1A39A"
     readonly property int panelRadius: 12

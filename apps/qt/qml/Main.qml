@@ -47,7 +47,7 @@ ApplicationWindow {
         contentItem: Text {
             text: control.text
             font: control.font
-            color: control.primary ? theme.onAccent : theme.ink
+            color: control.primary ? theme.accentInk : theme.ink
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -75,7 +75,7 @@ ApplicationWindow {
         color: theme.ink
         placeholderTextColor: theme.muted
         selectionColor: theme.accent
-        selectedTextColor: theme.onAccent
+        selectedTextColor: theme.accentInk
         selectByMouse: true
         background: Rectangle {
             radius: theme.controlRadius
@@ -103,7 +103,7 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 text: "✓"
                 visible: control.checked
-                color: theme.onAccent
+                color: theme.accentInk
                 font.pixelSize: 15
                 font.bold: true
             }
@@ -185,8 +185,8 @@ ApplicationWindow {
                 color: theme.ink
             }
             Rectangle {
-                width: 1
-                height: 20
+                implicitWidth: 1
+                implicitHeight: 20
                 color: theme.border
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
@@ -319,7 +319,7 @@ ApplicationWindow {
                         }
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 1
+                            implicitHeight: 1
                             color: theme.border
                             Layout.topMargin: 4
                             Layout.bottomMargin: 8
@@ -377,6 +377,7 @@ ApplicationWindow {
                                 border.width: operationBox.visualFocus ? 2 : 1
                             }
                             delegate: ItemDelegate {
+                                id: operationDelegate
                                 required property var modelData
                                 required property int index
                                 width: operationBox.width - 8
@@ -389,7 +390,7 @@ ApplicationWindow {
                                     verticalAlignment: Text.AlignVCenter
                                 }
                                 background: Rectangle {
-                                    color: parent.highlighted ? theme.raised : "transparent"
+                                    color: operationDelegate.highlighted ? theme.raised : "transparent"
                                     radius: theme.controlRadius
                                 }
                             }
@@ -468,6 +469,7 @@ ApplicationWindow {
                         Layout.minimumHeight: 120
                         ListView {
                             id: queueView
+                            readonly property var selectedFile: currentItem
                             objectName: "queueView"
                             anchors.fill: parent
                             clip: true
@@ -554,7 +556,7 @@ ApplicationWindow {
                             visible: queueView.count === 0
                             Row {
                                 Layout.alignment: Qt.AlignHCenter
-                                height: 48
+                                Layout.preferredHeight: 48
                                 spacing: 5
                                 Repeater {
                                     model: [12, 26, 42, 30, 48, 22, 36, 16, 28]
@@ -588,7 +590,7 @@ ApplicationWindow {
                     }
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 1
+                        implicitHeight: 1
                         color: theme.border
                     }
                     ColumnLayout {
@@ -600,7 +602,7 @@ ApplicationWindow {
                         Label {
                             objectName: "selectedFileName"
                             Layout.fillWidth: true
-                            text: queueView.currentItem ? queueView.currentItem.shortName : "No file selected"
+                            text: queueView.selectedFile ? queueView.selectedFile.shortName : "No file selected"
                             color: theme.ink
                             font.weight: Font.Medium
                             elide: Text.ElideMiddle
@@ -609,8 +611,8 @@ ApplicationWindow {
                             objectName: "selectedFileDetails"
                             Layout.fillWidth: true
                             Layout.maximumHeight: 72
-                            text: queueView.currentItem ? (queueView.currentItem.errorMessage || queueView.currentItem.fileName) : "Select a file to inspect its path or an error."
-                            color: queueView.currentItem && queueView.currentItem.errorMessage ? theme.danger : theme.secondary
+                            text: queueView.selectedFile ? (queueView.selectedFile.errorMessage || queueView.selectedFile.fileName) : "Select a file to inspect its path or an error."
+                            color: queueView.selectedFile && queueView.selectedFile.errorMessage ? theme.danger : theme.secondary
                             wrapMode: Text.WrapAnywhere
                             elide: Text.ElideRight
                             maximumLineCount: 3
