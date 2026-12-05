@@ -44,7 +44,15 @@ private slots:
         QCOMPARE(model.rowCount(), 0);
     }
 
+    void engine_loads_window_data() {
+        QTest::addColumn<QSize>("windowSize");
+        QTest::newRow("default") << QSize(1200, 820);
+        QTest::newRow("scaled-720p-desktop") << QSize(1024, 540);
+        QTest::newRow("minimum") << QSize(760, 520);
+    }
+
     void engine_loads_window() {
+        QFETCH(QSize, windowSize);
         BatchQueueModel model;
         QStringList files;
         for (int i = 0; i < 500; ++i) {
@@ -67,7 +75,19 @@ private slots:
         engine.rootContext()->setContextProperty(u"bridge"_s, &bridge);
         engine.loadFromModule(u"ClipForge"_s, u"Main"_s);
         QVERIFY(!engine.rootObjects().isEmpty());
+        auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(win);
+        win->resize(windowSize);
         QTest::qWait(100);
+        QCOMPARE(win->size(), windowSize);
+        for (const auto *name : {"startButton", "cancelButton", "queueView", "selectedFileDetails"}) {
+            auto *item = win->findChild<QQuickItem *>(QString::fromLatin1(name));
+            QVERIFY(item);
+            const auto bounds = item->mapRectToScene(item->boundingRect());
+            QVERIFY2(bounds.top() >= 0 && bounds.bottom() <= win->height(), name);
+            QVERIFY2(bounds.left() >= 0 && bounds.right() <= win->width(), name);
+            QVERIFY2(bounds.width() > 0 && bounds.height() > 0, name);
+        }
         QVERIFY(warnings.isEmpty());
     }
 

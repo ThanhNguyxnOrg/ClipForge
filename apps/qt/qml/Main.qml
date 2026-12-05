@@ -2,14 +2,15 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 
 ApplicationWindow {
     id: root
     visible: true
-    width: 1200
-    height: 820
-    minimumWidth: 900
-    minimumHeight: 680
+    width: Math.min(1200, Screen.desktopAvailableWidth)
+    height: Math.min(820, Screen.desktopAvailableHeight)
+    minimumWidth: 760
+    minimumHeight: 520
     title: "ClipForge — Batch workspace"
     color: theme.canvas
     font.family: theme.sansFont
@@ -24,6 +25,7 @@ ApplicationWindow {
     property bool submitted: false
     property bool cancellationRequested: false
     property bool hasError: false
+    readonly property bool compact: height < 700 || width < 1000
     property string statusMessage: "Choose an input folder and a separate output folder."
     readonly property bool inputMissing: submitted && inputDirField.text.trim().length === 0
     readonly property bool outputMissing: submitted && outputDirField.text.trim().length === 0
@@ -164,8 +166,8 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 24
-        spacing: 24
+        anchors.margins: root.compact ? 16 : 24
+        spacing: root.compact ? 12 : 24
 
         RowLayout {
             spacing: 12
@@ -225,6 +227,7 @@ ApplicationWindow {
                 }
                 Label {
                     text: "Normalize levels. Trim silence. Keep the originals."
+                    visible: !root.compact
                     font.pixelSize: 14
                     color: theme.secondary
                 }
@@ -242,10 +245,10 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 16
+            spacing: root.compact ? 12 : 16
 
             Rectangle {
-                Layout.preferredWidth: root.width >= 1100 ? 336 : 300
+                Layout.preferredWidth: root.width >= 1100 ? 336 : root.compact ? 280 : 300
                 Layout.fillHeight: true
                 radius: theme.panelRadius
                 color: theme.surface
@@ -435,8 +438,8 @@ ApplicationWindow {
                 border.color: theme.border
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 20
-                    spacing: 16
+                    anchors.margins: root.compact ? 16 : 20
+                    spacing: root.compact ? 8 : 16
                     RowLayout {
                         Layout.fillWidth: true
                         SectionHeading {
@@ -466,7 +469,7 @@ ApplicationWindow {
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.minimumHeight: 120
+                        Layout.minimumHeight: root.compact ? 80 : 120
                         ListView {
                             id: queueView
                             readonly property var selectedFile: currentItem
